@@ -1,100 +1,171 @@
-# 📁 PC Mobile Drive
+# 📁 PC Mobile Drive —— 手机随时随地拿自己电脑文件的轻量个人网盘
 
-一款轻量、移动优先（Mobile-First）的**个人电脑手机网盘**，打开手机浏览器即可访问自己电脑的文件系统、预览与传输文件、远程截屏/剪贴板/锁屏，并可选搭配 **Tailscale 异地 HTTPS 访问**、**云端离线备用页** 与 **AstrBot AI 机器人插件**。
-
----
-
-## ✨ 核心特性
-
-### 1. 手机端个人网盘（开箱即用，无需服务器）
-- **免装 App / PWA 体验**：支持 iOS Safari、Chrome、Edge、Firefox 及 Android 主流浏览器，可添加到手机主屏幕当 App 使用。
-- **全盘浏览与文件管理**：按目录浏览、搜索、多选批量操作、新建文件夹、重命名、删除、上传与多浏览器兼容下载。
-- **富媒体在线预览**：支持图片双指缩放灯箱、视频/音频播放、PDF、代码高亮、Markdown 渲染与 CSV 表格预览。
-- **远程电脑快捷工具**：一键远程截屏、双向同步电脑剪贴板、远程锁屏与定时关机（均受登录鉴权保护）。
-- **轻量可定制外观**：默认晶透毛玻璃登录页；将你喜欢的图片命名为 `login_bg.webp` 或 `custom_icon.png` 放入 `pcfileweb/` 即可自定义登录壁纸与桌面图标。
-
-### 2. 内置安全防护
-- **PBKDF2-SHA256 密码哈希** + 首次访问引导/设置页改密。
-- **真实 IP 限流与暴力破解锁定**：输错密码精确提示剩余次数并触发锁定倒计时。
-- **Session Cookie 加固**：`HttpOnly` + `SameSite=Lax` + HTTPS 下自动开启 `Secure`。
-- **可随时开关的「仅允许 Tailscale 内网访问」**：开启后自动拦截陌生公共 Wi-Fi 局域网（`192.168.x.x` 等）访问，只放行本机与 `100.64.0.0/10`。
-
-### 3. 可选进阶模块（按需启用）
-- **Tailscale 免费异地加密访问**：不用公网 IP、不用开路由器端口，手机在 4G/5G 下安全直连电脑。
-- **云端离线备用端（`pcfileweb/cloud_fs_standby.py`）**：配合一台轻量云服务器 + Nginx（见 `deploy/nginx_gateway.conf.example`），电脑关机时手机访问不会白屏，自动无缝切换至云端空间。
-- **AstrBot QQ/AI 助手插件（`astrbot_plugin_cloud_pc_assistant/`）**：支持聊天框双向传文件、远程截屏/剪贴板/锁屏、按需语音回复、网页防幻觉总结、轻量化学习卡片与记账等。
+> **项目初衷**：出门在外、上课开会，或者躺在床上时，经常突然要找电脑里的某个文档、PPT、代码或照片。用第三方公有网盘既要提前上传、又经常限速收费，还担心私人文件隐私；用远程桌面在手机小屏上点鼠标又太折腾。
+>
+> 所以我做了这个项目：**不用把文件交给任何第三方，打开手机浏览器，就像用网盘 App 一样，随时随地直接浏览、预览、下载自己电脑里的文件，也能把手机里的文件秒传回电脑。**
 
 ---
 
-## 🚀 3 分钟快速上手（纯本地网盘）
+## 🎯 你能用它做什么？
 
-### 环境要求
-- Windows 10/11（也可在 Linux/macOS 运行核心网盘）
-- Python 3.10+
-
-### 安装与启动
-```bash
-# 1. 克隆仓库
-git clone https://github.com/leavisung777-sys/pc-mobile-drive.git
-cd pc-mobile-drive
-
-# 2. 安装 Python 依赖
-pip install -r requirements.txt
-
-# 3. 启动网盘（Windows 可直接双击 start.bat）
-cd pcfileweb
-python server.py
-```
-
-启动后：
-- 本机浏览器打开：`http://127.0.0.1:8090`
-- 同一局域网手机打开：`http://<你的电脑局域网IP>:8090`（Windows 若无法从手机连入，可右键以管理员身份运行根目录的 `allow_firewall_8090.bat` 放行 8090 端口）
-- **后台静默启动**：Windows 可双击 `start_silent.vbs` 无黑框后台运行。
+- **随时拿电脑文件**：手机浏览器直接打开电脑磁盘与常用目录（桌面、下载、文档等），支持搜索、在线预览（图片双指缩放、视频/音频播放、PDF、Markdown、CSV 表格、代码高亮）和下载。
+- **手机文件回传电脑**：支持批量上传到电脑指定目录，兼容 iPhone Safari / Chrome / Edge / Firefox 及 Android 主流浏览器。
+- **添加到手机主屏幕当 App 用**：支持 PWA，添加到桌面后全屏打开，体验接近原生 App。
+- **附带远程小工具**：支持在手机上一键给电脑**截屏**、**双向同步剪贴板**、**远程锁屏**和**定时关机**。
+- **隐私安全可控**：
+  - 首次启动自动生成 **12 位随机强密码**（PBKDF2-SHA256 哈希存储，不存明文）；
+  - 输错密码限流 + 锁定倒计时；
+  - 支持一键开启**「仅允许本机与 Tailscale 内网访问」**，连公共 Wi-Fi 也不怕被别人扫到。
 
 ---
 
-## 🌐 进阶配置（可选）
+## 🧭 先选适合你的使用模式（按需进阶，不必一次全配）
 
-### A. 用 Tailscale 实现手机 4G/5G 异地访问（强烈推荐）
-1. 在电脑和手机分别安装 [Tailscale](https://tailscale.com/) 并登录同一个账号。
-2. 手机即可通过 `http://<电脑的Tailscale_IP>:8090` 随时随地加密访问你的电脑。
-3. 推荐在网盘 **设置 → 安全** 中开启 **「仅允许本机与 Tailscale 访问」**，彻底杜绝陌生局域网扫描风险。
+| 模式 | 适用场景 | 需要准备什么 | 预计耗时 |
+| :--- | :--- | :--- | :--- |
+| 🟢 **模式 1：局域网基础版** | 手机和电脑连**同一个 Wi-Fi**（在家/宿舍/办公室） | 1 台电脑 + 1 部手机 | **3 分钟** |
+| 🔵 **模式 2：异地 4G/5G 随时访问（推荐）** | 出门在外用流量也能随时拿家里/宿舍电脑的文件 | 在模式 1 基础上，电脑和手机免费装一个 **Tailscale** | **再加 3 分钟** |
+| 🟣 **模式 3：全家桶进阶版（可选）** | 希望**电脑关机也不白屏**，或搭配 **QQ/AI 机器人** 聊着天传文件 | 额外需要 1 台轻量云服务器 / AstrBot | 按需选配 |
 
-### B. 搭配轻量云服务器做「电脑关机不白屏」离线备用
-1. 在云服务器上部署 `pcfileweb/cloud_fs_standby.py`（参考 `deploy/cloud-fs.service.example`）。
-2. 使用 Nginx 做主备反向代理（参考 `deploy/nginx_gateway.conf.example`）：电脑在线走电脑，电脑关机自动切云端备用页。
-3. 在云服务器上执行 `tailscale serve --bg 8090` 即可获得自动签发的 HTTPS 专属域名。
-
-### C. 搭配 AstrBot 机器人插件
-将 `astrbot_plugin_cloud_pc_assistant/` 目录打包为 `.zip` 后，在 AstrBot WebUI 的插件管理中上传安装，并在插件配置中填写你电脑的 `pc_web_url`（如 `http://100.x.x.x:8090`）、网盘密码与管理员 QQ 号即可。
+> 💡 **新手建议**：先花 3 分钟把 **模式 1** 跑起来，看到手机能打开电脑文件后，再花 3 分钟装个 Tailscale 升级到 **模式 2** 即可满足 95% 的日常需求！
 
 ---
 
-## 📂 目录结构
+## 🐣 零基础保姆级部署教程（Windows）
+
+### 第 1 步：安装 Python（已装过可跳过）
+1. 打开 Python 官网下载页：https://www.python.org/downloads/ ，点击黄色按钮下载最新 **Python 3.10+** 安装包。
+2. 双击安装时，**务必勾选最底部的 `Add python.exe to PATH`**，然后点 `Install Now` 一路下一步即可。
+
+### 第 2 步：把本项目下载到电脑
+- **方式 A（不会用 Git 的新手推荐）**：
+  1. 在本页面右上角点击绿色的 **`<> Code`** 按钮 → 点击 **`Download ZIP`**。
+  2. 把下载好的压缩包解压到你喜欢的目录（例如 `D:\pc-mobile-drive`）。
+- **方式 B（会用 Git）**：
+  ```bash
+  git clone https://github.com/leavisung777-sys/pc-mobile-drive.git
+  ```
+
+### 第 3 步：一键安装依赖
+1. 打开你解压好的 `pc-mobile-drive` 文件夹。
+2. 点击顶部**文件夹路径栏**，输入 `cmd` 然后按回车（会弹出一个黑色命令行窗口）。
+3. 复制下面任意一条命令粘贴进去并回车，等待安装完成：
+   ```bash
+   # 官方源
+   pip install -r requirements.txt
+
+   # 如果国内下载慢，直接用清华镜像源（推荐）：
+   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+   ```
+
+### 第 4 步：启动网盘并查看初始密码
+1. 回到 `pc-mobile-drive` 文件夹，双击 **`start.bat`** 启动网盘。
+2. 看到窗口提示启动成功，并生成了初始密码后：
+   - 打开 `pcfileweb/initial_password.txt`，里面就是自动生成的 **12 位初始登录密码**。
+3. 先在电脑浏览器打开 **`http://127.0.0.1:8090`**，输入初始密码登录试试。
+4. 登录后建议点击右上角 **设置** → 修改成你自己好记的强密码，改完后把 `initial_password.txt` 删掉即可。
+
+### 第 5 步：用手机访问（同一 Wi-Fi）
+1. **放行 Windows 防火墙**（只需做一次）：右键点击根目录的 **`allow_firewall_8090.bat`** → 选择 **「以管理员身份运行」**，允许局域网访问 8090 端口。
+2. **查看电脑的访问地址**：在电脑上已打开的网盘网页里，点右上角 **设置 / 访问地址**（或者在黑框/cmd 里输入 `ipconfig` 看 `IPv4 地址`，通常是 `192.168.x.x`）。
+3. **手机浏览器打开**：确保手机和电脑连着同一个 Wi-Fi，在手机浏览器输入 `http://你的电脑IP:8090`（例如 `http://192.168.1.105:8090`），输入密码即可浏览电脑全盘！
+4. **把网盘添加到手机桌面（像 App 一样用）**：
+   - **iPhone (Safari)**：打开网盘后点底部中间的 **分享按钮** → 下滑点 **「添加到主屏幕」**。
+   - **Android (Chrome / Edge)**：点右上角菜单 **`⋮`** → **「添加到主屏幕」**。
+
+---
+
+## 🌐 进阶 1（强烈推荐）：出门用 4G/5G 随时拿电脑文件
+
+如果你出门在外、不在家里的 Wi-Fi 下也想随时拿电脑文件，用免费的 **Tailscale** 是最省心、最安全的方案（无需公网 IP、无需折腾路由器端口映射，全程点对点加密）：
+
+1. 在电脑和手机上分别安装 [Tailscale](https://tailscale.com/download)（iPhone 需在 App Store 下载，Android 可在官网或 Google Play 下载）。
+2. 两端登录**同一个账号**（支持 GitHub / Google / Microsoft 账号直接登录），打开连接开关。
+3. 在电脑的 Tailscale 托盘图标里复制你电脑的 Tailscale 内网 IP（格式是 `100.x.x.x`）。
+4. 手机切到 4G/5G 流量，浏览器打开 **`http://100.x.x.x:8090`**，就能像在家里一样直接访问电脑文件！
+5. **开启安全锁**：确认 Tailscale 能正常访问后，推荐在网盘 **设置 → 安全** 中打开 **「仅允许本机与 Tailscale 内网访问」**，这样就算以后电脑连了咖啡馆/酒店的陌生 Wi-Fi，同局域网里的别人也完全打不开你的网盘。
+
+---
+
+## 🛠️ 进阶 2（可选）：开机无黑框自启 & 个性化外观
+
+### 1. 不弹黑框后台运行 + 开机自启（Windows）
+- 手动后台启动：直接双击根目录的 **`start_silent.vbs`**，不会弹出黑色命令行窗口。
+- 设置开机自启：按键盘 **`Win + R`** → 输入 `shell:startup` 回车 → 把 `start_silent.vbs` 的**快捷方式**拖进这个文件夹，以后每次开机网盘就自动在后台就绪。
+
+### 2. 自定义登录壁纸与桌面图标
+- **换登录背景壁纸**：把你喜欢的图片转成 WebP 格式命名为 `login_bg.webp`，放到 `pcfileweb/` 目录下，刷新页面即可生效。
+- **换手机主屏幕图标**：把正方形图标命名为 `custom_icon.png`，放到 `pcfileweb/` 目录下即可。
+
+---
+
+## ☁️ 进阶 3（可选）：云端离线备用端 & AstrBot 机器人联动
+
+> 没有云服务器或不想折腾机器人的朋友，**可以完全忽略本节**，上面的核心网盘已经 100% 独立可用。
+
+### A. 搭配轻量云服务器实现「电脑关机不白屏」
+如果你有一台 Linux 云服务器，可以部署 `pcfileweb/cloud_fs_standby.py` 作为离线备用端：
+1. 参考 `deploy/cloud-fs.service.example` 在云服务器上运行 `cloud_fs_standby.py`（记得通过环境变量 `CLOUD_FS_TOKEN` 设置强密钥）。
+2. 参考 `deploy/nginx_gateway.conf.example` 配置 Nginx 主备反向代理：电脑在线时转发到电脑的 `Tailscale_IP:8090`，电脑关机时自动无缝切到云端备用页（`127.0.0.1:8091`）。
+3. 在云服务器上执行 `tailscale serve --bg 8090`，即可免费获得官方自动签发的 `https://你的主机名.xxxx.ts.net` 专属 HTTPS 域名。
+
+### B. 搭配 AstrBot AI/QQ 机器人插件
+`astrbot_plugin_cloud_pc_assistant/` 是配套的 AstrBot 插件，支持在聊天窗口里直接发送指令远程截屏、同步剪贴板、双向传文件、网页总结、记账与学习卡片等。
+- 将 `astrbot_plugin_cloud_pc_assistant/` 文件夹压缩为 `.zip`，在 AstrBot WebUI 的插件管理页面上传安装；
+- 在插件设置里填入你电脑的 `pc_web_url`（如 `http://100.x.x.x:8090`）、网盘密码及管理员 QQ 号即可启用。
+
+---
+
+## ❓ 新手常见问题（FAQ）
+
+<details>
+<summary><b>1. 双击 start.bat 提示 'python' 不是内部或外部命令怎么办？</b></summary>
+
+说明安装 Python 时漏勾了环境变量。重新运行 Python 安装包，选择 `Modify` 或重新安装，确保勾选底部的 **`Add python.exe to PATH`** 后再双击 `start.bat`。
+</details>
+
+<details>
+<summary><b>2. 电脑能打开 http://127.0.0.1:8090，但手机打不开怎么办？</b></summary>
+
+按顺序检查 3 点：
+1. 手机和电脑是否连在**同一个 Wi-Fi**（或者两端都打开了 Tailscale）；
+2. 是否以**管理员身份**运行过一次 `allow_firewall_8090.bat` 放行 8090 端口；
+3. 如果手机开了全局代理/VPN，先临时关闭或将局域网 IP 加入直连规则。
+</details>
+
+<details>
+<summary><b>3. 忘记登录密码怎么办？</b></summary>
+
+打开 `pcfileweb/config.json`，把 `"password_hash"` 后面的内容清空改成 `""` 并保存，重新运行 `start.bat`，程序会自动为你重新生成一个新的 12 位随机密码并写入 `pcfileweb/initial_password.txt`。
+</details>
+
+<details>
+<summary><b>4. 别人能看到我的文件吗？安全吗？</b></summary>
+
+- **切勿直接把 8090 端口映射到公网 IP**！推荐仅在自家局域网或通过 Tailscale 加密内网访问。
+- 请务必修改强密码，且不要把本地生成的 `config.json`、`sessions.json`、`initial_password.txt` 分享给他人或上传到公开仓库。
+</details>
+
+---
+
+## 📂 项目目录一览
 
 ```text
 pc-mobile-drive/
 ├── pcfileweb/                          # 核心手机网盘前后端
-│   ├── server.py                       # FastAPI 主服务
-│   ├── index.html                      # 移动优先单页前端
-│   ├── config.example.json             # 配置文件模板
+│   ├── server.py                       # FastAPI 后端服务
+│   ├── index.html                      # 移动优先前端界面
+│   ├── config.example.json             # 配置文件参考模板
 │   └── cloud_fs_standby.py             # 可选：云端离线备用服务
-├── astrbot_plugin_cloud_pc_assistant/  # 可选：AstrBot 联动插件
-├── deploy/                             # 可选：Nginx 主备反代、Systemd 与恢复脚本示例
+├── astrbot_plugin_cloud_pc_assistant/  # 可选：AstrBot 机器人联动插件
+├── deploy/                             # 可选：Nginx 主备反代、Systemd 与云端恢复脚本
 ├── requirements.txt                    # Python 依赖清单
 ├── start.bat                           # Windows 一键启动脚本
-├── start_silent.vbs                    # Windows 无黑框后台启动脚本
-├── allow_firewall_8090.bat             # Windows 8090 端口放行脚本
+├── start_silent.vbs                    # Windows 后台无黑框启动脚本
+├── allow_firewall_8090.bat             # Windows 防火墙 8090 端口放行脚本
 └── LICENSE                             # MIT 开源协议
 ```
 
----
-
-## 🔒 安全建议
-
-- **切勿直接把 8090 端口裸露到公网**，推荐仅在局域网或通过 Tailscale / WireGuard 等加密内网访问。
-- 首次启动后请立即在设置页配置**强密码**，并确保不要将本地生成的 `config.json`、`sessions.json` 提交到任何公开仓库。
-
 ## 📄 License
 
-本项目基于 [MIT License](LICENSE) 开源，欢迎 Star、Fork 和二次定制！
+本项目基于 [MIT License](LICENSE) 开源。如果这个小工具帮到你了，欢迎点一个 **Star ⭐**！
