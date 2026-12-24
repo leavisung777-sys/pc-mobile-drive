@@ -1,0 +1,24 @@
+# Local runtime configs & secrets
+**/config.json
+**/sessions.json
+**/activity.json
+**/initial_password.txt
+**/.env
+*.key
+*.pem
+
+# Optional user-customized images
+pcfileweb/login_bg.webp
+pcfileweb/custom_icon.png
+
+# Backups & caches
+*.bak*
+*.zip
+*.tar.gz
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db

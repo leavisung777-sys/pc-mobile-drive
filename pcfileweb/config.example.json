@@ -1,0 +1,16 @@
+{
+  "host": "0.0.0.0",
+  "port": 8090,
+  "site_name": "PC Mobile Drive",
+  "site_icon": "📁",
+  "password_hash": "",
+  "tailscale_only": false,
+  "cloud_fs_url": "",
+  "cloud_fs_token": "",
+  "cloud_llbot_url": "",
+  "cloud_llbot_webui": "",
+  "cloud_astrbot_webui": "",
+  "qq_target_id": 0,
+  "roots": [],
+  "quick_links": []
+}

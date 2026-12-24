@@ -1,0 +1,3793 @@
+import asyncio
+import base64
+import hashlib
+import heapq
+import hmac
+import io
+import json
+import mimetypes
+import os
+import secrets
+import shutil
+import socket
+import string
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+import zipfile
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import aiohttp
+import qrcode
+import qrcode.image.svg
+from fastapi import Cookie, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from PIL import Image, ImageDraw, ImageOps
+from pydantic import BaseModel
+
+try:
+    import psutil
+
+    psutil.cpu_percent(interval=None)  # 预热一次，后续调用 0ms 非阻塞
+except Exception:
+    psutil = None
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "config.json"
+ACTIVITY_LOG_PATH = BASE_DIR / "activity.json"
+SESSIONS_PATH = BASE_DIR / "sessions.json"
+INDEX_HTML_PATH = BASE_DIR / "index.html"
+THUMB_CACHE_DIR = BASE_DIR / ".thumb_cache"
+ZIP_TMP_DIR = BASE_DIR / ".zip_tmp"
+UPLOAD_DIR = Path.home() / "Downloads" / "PCMobileDriveUploads"
+APP_VERSION = "2.2.0"
+SERVER_START_TS = time.time()
+SERVER_START_STR = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+CLOUD_LLBOT_DEFAULT_URL = ""
+CLOUD_LLBOT_WEBUI_URL = ""
+CLOUD_ASTRBOT_WEBUI_URL = ""
+TAILSCALE_EXE = Path(r"C:\Program Files\Tailscale\tailscale.exe")
+DEFAULT_QUICK_DIRS = [
+    {"name": "桌面", "path": str(Path.home() / "Desktop")},
+    {"name": "下载", "path": str(Path.home() / "Downloads")},
+    {"name": "文档", "path": str(Path.home() / "Documents")},
+]
+LLBOT_CONFIG_PATH = Path("")
+DEFAULT_QQ_TARGET_ID = 0
+QQ_MAX_FILE_MB = 100
+MAX_ZIP_FILES = 100
+MAX_ZIP_TOTAL_BYTES = 1500 * 1024 * 1024  # 1.5GB
+MAX_BATCH_QQ_FILES = 10
+MAX_THUMB_CACHE_FILES = 600
+
+COOKIE_NAME = "pcfileweb_session"
+SESSION_TTL_SECONDS = 14 * 24 * 3600
+MAX_LOGIN_FAILS = 10
+LOGIN_WINDOW_SECONDS = 300
+
+SKIP_LIST_NAMES = {
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
+    "config.msi",
+    "pagefile.sys",
+    "hiberfil.sys",
+    "swapfile.sys",
+    "dumpstack.log",
+    "dumpstack.log.tmp",
+    "desktop.ini",
+    "thumbs.db",
+    "bootmgr",
+    "bootnxt",
+}
+
+SKIP_SEARCH_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".idea",
+    ".vscode",
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
+    "config.msi",
+    "windows",
+    "programdata",
+    "perflogs",
+    "msocache",
+    "winsxs",
+    "appdata",
+}
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico"}
+THUMBNAILABLE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+TEXT_EXTS = {
+    ".txt",
+    ".md",
+    ".markdown",
+    ".py",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".csv",
+    ".tsv",
+    ".log",
+    ".ini",
+    ".cfg",
+    ".toml",
+    ".xml",
+    ".html",
+    ".htm",
+    ".js",
+    ".ts",
+    ".css",
+    ".sql",
+    ".bat",
+    ".ps1",
+    ".sh",
+}
+OFFICE_EXTS = {".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"}
+ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2"}
+SHORTCUT_EXTS = {".lnk", ".url"}
+
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("text/markdown", ".md")
+mimetypes.add_type("video/mp4", ".mp4")
+mimetypes.add_type("video/quicktime", ".mov")
+mimetypes.add_type("audio/mp4", ".m4a")
+
+
+def _hash_password(password: str, salt_hex: str | None = None) -> str:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return f"pbkdf2_sha256${salt.hex()}${dk.hex()}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, salt_hex, _ = stored.split("$", 2)
+        if algo != "pbkdf2_sha256":
+            return False
+        calc = _hash_password(password, salt_hex)
+        return hmac.compare_digest(calc, stored)
+    except Exception:
+        return False
+
+
+def _load_or_create_config() -> dict[str, Any]:
+    alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    if CONFIG_PATH.exists():
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        changed = False
+        if not str(cfg.get("secret_key") or "").strip():
+            cfg["secret_key"] = secrets.token_hex(32)
+            changed = True
+        if not str(cfg.get("password_hash") or "").strip():
+            init_password = "".join(secrets.choice(alphabet) for _ in range(12))
+            cfg["password_hash"] = _hash_password(init_password)
+            (BASE_DIR / "initial_password.txt").write_text(
+                f"初始登录密码: {init_password}\n登录网页后可在右上角设置中修改为自己的密码，并删除此文件。\n",
+                encoding="utf-8",
+            )
+            print(f"[PCFileWeb] 已生成初始登录密码，保存在: {BASE_DIR / 'initial_password.txt'}")
+            changed = True
+        if changed:
+            CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        return cfg
+
+    init_password = "".join(secrets.choice(alphabet) for _ in range(12))
+    cfg = {
+        "host": "0.0.0.0",
+        "port": 8090,
+        "site_name": "PC Mobile Drive",
+        "site_icon": "📁",
+        "password_hash": _hash_password(init_password),
+        "secret_key": secrets.token_hex(32),
+        "tailscale_only": False,
+        "quick_dirs": list(DEFAULT_QUICK_DIRS),
+        "upload_dir": str(UPLOAD_DIR),
+    }
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    (BASE_DIR / "initial_password.txt").write_text(
+        f"初始登录密码: {init_password}\n登录网页后可在右上角设置中修改为自己的密码，并删除此文件。\n",
+        encoding="utf-8",
+    )
+    print(f"[PCFileWeb] 已生成初始登录密码，保存在: {BASE_DIR / 'initial_password.txt'}")
+    return cfg
+
+
+CONFIG = _load_or_create_config()
+_login_failures: dict[str, list[float]] = {}
+_zip_tokens: dict[str, dict[str, Any]] = {}
+_llbot_fetch_tokens: dict[str, dict[str, Any]] = {}
+_dl_tickets: dict[str, dict[str, Any]] = {}
+_thumb_semaphore = asyncio.Semaphore(6)
+_status_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+_cloud_info_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+_settings_probe_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+_cache_stats_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+_tailscale_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+_http_session: aiohttp.ClientSession | None = None
+_sessions_last_save: float = 0.0
+_revoked_sids: set[str] = set()
+_large_scan_cache: dict[str, dict[str, Any]] = {}
+_net_prev: dict[str, Any] = {}
+if psutil is not None:
+    try:
+        _nio = psutil.net_io_counters()
+        if _nio is not None:
+            _net_prev = {"ts": time.monotonic(), "recv": _nio.bytes_recv, "sent": _nio.bytes_sent}
+    except Exception:
+        pass
+
+
+def _load_activity_log() -> list[dict[str, Any]]:
+    try:
+        if ACTIVITY_LOG_PATH.exists():
+            data = json.loads(ACTIVITY_LOG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return data[:50]
+    except Exception:
+        pass
+    return []
+
+
+_activity_log: list[dict[str, Any]] = _load_activity_log()
+
+
+def _record_activity(
+    kind: str,
+    title: str,
+    detail: str = "",
+    path: str = "",
+    size: int = 0,
+    status: str = "ok",
+    extra: dict[str, Any] | None = None,
+) -> None:
+    now_dt = datetime.now()
+    item: dict[str, Any] = {
+        "id": secrets.token_hex(4),
+        "kind": kind,
+        "title": title,
+        "detail": detail,
+        "path": path,
+        "size": int(size or 0),
+        "status": status,
+        "ts": int(time.time()),
+        "time": now_dt.strftime("%m-%d %H:%M"),
+        "full_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if extra:
+        item["extra"] = extra
+    _activity_log.insert(0, item)
+    del _activity_log[50:]
+    try:
+        ACTIVITY_LOG_PATH.write_text(json.dumps(_activity_log, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _get_unified_shortcuts() -> list[dict[str, str]]:
+    raw_quick = list(CONFIG.get("quick_dirs", []))
+    raw_favs = list(CONFIG.get("favorites", []))
+    merged: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_quick + raw_favs:
+        p_str = (item.get("path") or "").strip()
+        if not p_str:
+            continue
+        if p_str.lower().startswith("cloud://"):
+            rel = p_str[8:].replace("\\", "/").strip("/")
+            norm_cloud = f"cloud://{rel}" if rel else "cloud://"
+            norm = norm_cloud.lower()
+            if norm in seen:
+                continue
+            seen.add(norm)
+            leaf = rel.split("/")[-1] if rel else "云端空间"
+            merged.append({"name": (item.get("name") or leaf).strip(), "path": norm_cloud})
+            continue
+        p = Path(p_str)
+        if not (p.exists() and p.is_dir()):
+            continue
+        norm = os.path.normcase(str(p))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        merged.append({"name": (item.get("name") or p.name or str(p)).strip(), "path": str(p)})
+    return merged
+
+
+def _save_config() -> None:
+    CONFIG_PATH.write_text(json.dumps(CONFIG, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _load_sessions() -> dict[str, dict[str, Any]]:
+    try:
+        if SESSIONS_PATH.exists():
+            raw = json.loads(SESSIONS_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                now = int(time.time())
+                return {k: v for k, v in raw.items() if isinstance(v, dict) and int(v.get("exp") or 0) > now}
+    except Exception:
+        pass
+    return {}
+
+
+_sessions: dict[str, dict[str, Any]] = _load_sessions()
+
+
+def _save_sessions(force: bool = False) -> None:
+    global _sessions_last_save
+    now = time.time()
+    if not force and now - _sessions_last_save < 60:
+        return
+    _sessions_last_save = now
+    try:
+        SESSIONS_PATH.write_text(json.dumps(_sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _parse_device_name(ua: str) -> str:
+    s = ua or ""
+    low = s.lower()
+    if "iphone" in low:
+        os_name = "iPhone"
+    elif "ipad" in low:
+        os_name = "iPad"
+    elif "android" in low:
+        os_name = "Android"
+    elif "windows" in low:
+        os_name = "Windows"
+    elif "macintosh" in low or "mac os x" in low:
+        os_name = "Mac"
+    elif "linux" in low:
+        os_name = "Linux"
+    else:
+        os_name = "未知设备"
+
+    if "micromessenger" in low:
+        br = "微信"
+    elif "qq/" in low:
+        br = "QQ"
+    elif "edg/" in low:
+        br = "Edge"
+    elif "crios/" in low or ("chrome/" in low and "safari/" in low):
+        br = "Chrome"
+    elif "firefox/" in low:
+        br = "Firefox"
+    elif "safari/" in low:
+        br = "Safari"
+    elif "powershell" in low or "curl" in low or "python" in low:
+        return "脚本 / 接口"
+    else:
+        br = "浏览器"
+    return f"{os_name} · {br}"
+
+
+def _make_token(secret_key: str, client_ip: str = "", ua: str = "") -> str:
+    now = int(time.time())
+    exp = now + SESSION_TTL_SECONDS
+    nonce = secrets.token_hex(8)
+    payload = f"{exp}.{nonce}"
+    sig = hmac.new(secret_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    _sessions[nonce] = {
+        "sid": nonce,
+        "device": _parse_device_name(ua),
+        "ip": client_ip or "未知",
+        "login_at": now,
+        "last_seen": now,
+        "exp": exp,
+    }
+    _save_sessions(force=True)
+    return f"{payload}.{sig}"
+
+
+def _extract_sid(token: str | None) -> str | None:
+    if not token:
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    exp_s, nonce, sig = parts
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        return None
+    if exp < int(time.time()):
+        return None
+    payload = f"{exp_s}.{nonce}"
+    expected = hmac.new(
+        CONFIG["secret_key"].encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    if nonce in _revoked_sids:
+        return None
+    return nonce
+
+
+def _verify_token(token: str | None) -> bool:
+    return _extract_sid(token) is not None
+
+
+def _touch_session(token: str | None, request: Request | None = None) -> str | None:
+    sid = _extract_sid(token)
+    if not sid:
+        return None
+    now = int(time.time())
+    rec = _sessions.get(sid)
+    if rec is None:
+        ua = request.headers.get("user-agent", "") if request else ""
+        ip = request.client.host if (request and request.client) else "未知"
+        _sessions[sid] = {
+            "sid": sid,
+            "device": _parse_device_name(ua),
+            "ip": ip,
+            "login_at": now,
+            "last_seen": now,
+            "exp": int(token.split(".")[0]) if token else now + SESSION_TTL_SECONDS,
+        }
+        _save_sessions(force=True)
+    else:
+        rec["last_seen"] = now
+        if request and request.client and request.client.host:
+            rec["ip"] = request.client.host
+        _save_sessions(force=False)
+    return sid
+
+
+def _require_auth(session: str | None) -> None:
+    if not _verify_token(session):
+        raise HTTPException(status_code=401, detail="请先登录")
+
+
+def _classify_ext(ext: str) -> str:
+    e = ext.lower()
+    if e in IMAGE_EXTS:
+        return "image"
+    if e == ".pdf":
+        return "pdf"
+    if e in VIDEO_EXTS:
+        return "video"
+    if e in AUDIO_EXTS:
+        return "audio"
+    if e == ".docx":
+        return "docx"
+    if e in TEXT_EXTS:
+        return "text"
+    if e in OFFICE_EXTS:
+        return "office"
+    if e in ARCHIVE_EXTS:
+        return "archive"
+    return "other"
+
+
+def _get_drives() -> list[dict[str, Any]]:
+    drives: list[dict[str, Any]] = []
+    if os.name == "nt":
+        for letter in string.ascii_uppercase:
+            root = f"{letter}:\\"
+            if os.path.exists(root):
+                try:
+                    usage = shutil.disk_usage(root)
+                    pct = round((usage.used / usage.total) * 100, 1) if usage.total else 0.0
+                    drives.append(
+                        {
+                            "name": f"本地磁盘 ({letter}:)",
+                            "path": root,
+                            "free": usage.free,
+                            "used": usage.used,
+                            "total": usage.total,
+                            "used_percent": pct,
+                        }
+                    )
+                except OSError:
+                    drives.append(
+                        {
+                            "name": f"本地磁盘 ({letter}:)",
+                            "path": root,
+                            "free": 0,
+                            "used": 0,
+                            "total": 0,
+                            "used_percent": 0.0,
+                        }
+                    )
+    return drives
+
+
+def _resolve_existing_path(raw: str) -> Path:
+    p_str = (raw or "").strip()
+    if not p_str:
+        raise HTTPException(status_code=400, detail="路径不能为空")
+    if p_str.startswith("\\\\"):
+        raise HTTPException(status_code=403, detail="禁止访问网络 UNC 或设备路径")
+    p = Path(p_str)
+    if not p.is_absolute():
+        raise HTTPException(status_code=400, detail="必须提供绝对路径")
+    try:
+        real = Path(os.path.realpath(str(p)))
+    except OSError as e:
+        raise HTTPException(status_code=400, detail=f"无效路径: {e}")
+    if not real.exists():
+        raise HTTPException(status_code=404, detail="文件或文件夹不存在")
+    return real
+
+
+def _build_breadcrumbs(dir_path: Path) -> list[dict[str, str]]:
+    crumbs: list[dict[str, str]] = []
+    parts = dir_path.parts
+    if not parts:
+        return crumbs
+    cur = Path(parts[0])
+    crumbs.append({"name": parts[0].rstrip("\\") or parts[0], "path": str(cur)})
+    for part in parts[1:]:
+        cur = cur / part
+        crumbs.append({"name": part, "path": str(cur)})
+    return crumbs
+
+
+def _list_directory_sync(
+    dir_path: Path,
+    sort: str,
+    order: str,
+    show_hidden: bool,
+) -> dict[str, Any]:
+    if not dir_path.is_dir():
+        raise HTTPException(status_code=400, detail="目标不是文件夹")
+
+    folders: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
+    image_count = 0
+    try:
+        with os.scandir(dir_path) as it:
+            for entry in it:
+                name = entry.name
+                low = name.lower()
+                if not show_hidden:
+                    if low in SKIP_LIST_NAMES or name.startswith("~$") or name.startswith("$"):
+                        continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+
+                if is_dir:
+                    folders.append(
+                        {
+                            "name": name,
+                            "path": entry.path,
+                            "is_dir": True,
+                            "size": 0,
+                            "mtime": int(st.st_mtime),
+                            "kind": "folder",
+                        }
+                    )
+                else:
+                    ext = Path(name).suffix.lower()
+                    if not show_hidden and ext in SHORTCUT_EXTS:
+                        continue
+                    kind = _classify_ext(ext)
+                    if kind == "image":
+                        image_count += 1
+                    files.append(
+                        {
+                            "name": name,
+                            "path": entry.path,
+                            "is_dir": False,
+                            "size": int(st.st_size),
+                            "mtime": int(st.st_mtime),
+                            "ext": ext,
+                            "kind": kind,
+                        }
+                    )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="无权访问该系统保护目录")
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"读取目录失败: {e}")
+
+    reverse = order == "desc"
+    if sort == "mtime":
+        folders.sort(key=lambda x: x["mtime"], reverse=reverse)
+        files.sort(key=lambda x: x["mtime"], reverse=reverse)
+    elif sort == "size":
+        folders.sort(key=lambda x: x["name"].lower())
+        files.sort(key=lambda x: x["size"], reverse=reverse)
+    else:
+        folders.sort(key=lambda x: x["name"].lower(), reverse=reverse)
+        files.sort(key=lambda x: x["name"].lower(), reverse=reverse)
+
+    parent = "" if dir_path.parent == dir_path else str(dir_path.parent)
+    return {
+        "path": str(dir_path),
+        "parent": parent,
+        "breadcrumbs": _build_breadcrumbs(dir_path),
+        "items": folders + files,
+        "total": len(folders) + len(files),
+        "folder_count": len(folders),
+        "file_count": len(files),
+        "image_count": image_count,
+    }
+
+
+def _search_directory_sync(
+    root_path: Path,
+    query: str,
+    max_depth: int = 5,
+    limit: int = 100,
+    deadline: float | None = None,
+) -> list[dict[str, Any]]:
+    kw = query.strip().lower()
+    if not kw:
+        return []
+    results: list[dict[str, Any]] = []
+    root_depth = len(root_path.parts)
+    for cur_dir, dirnames, filenames in os.walk(root_path, onerror=lambda _: None):
+        if deadline is not None and time.monotonic() > deadline:
+            break
+        cur_p = Path(cur_dir)
+        rel_depth = len(cur_p.parts) - root_depth
+
+        next_dirs: list[str] = []
+        for d in dirnames:
+            dl = d.lower()
+            if dl in SKIP_SEARCH_DIRS or dl.startswith("$") or dl.startswith("."):
+                continue
+            next_dirs.append(d)
+            if kw in dl:
+                dp = cur_p / d
+                try:
+                    mtime = int(dp.stat().st_mtime)
+                except OSError:
+                    mtime = 0
+                results.append(
+                    {
+                        "name": d,
+                        "path": str(dp),
+                        "parent": str(cur_p),
+                        "is_dir": True,
+                        "size": 0,
+                        "mtime": mtime,
+                        "kind": "folder",
+                    }
+                )
+                if len(results) >= limit:
+                    return results
+
+        dirnames[:] = [] if rel_depth >= max_depth else next_dirs
+
+        for fname in filenames:
+            fl = fname.lower()
+            if fl in SKIP_LIST_NAMES or fname.startswith("~$"):
+                continue
+            ext = Path(fname).suffix.lower()
+            if ext in SHORTCUT_EXTS and ".lnk" not in kw and ".url" not in kw:
+                continue
+            if kw in fl:
+                fp = cur_p / fname
+                try:
+                    st = fp.stat()
+                    size, mtime = int(st.st_size), int(st.st_mtime)
+                except OSError:
+                    size, mtime = 0, 0
+                results.append(
+                    {
+                        "name": fname,
+                        "path": str(fp),
+                        "parent": str(cur_p),
+                        "is_dir": False,
+                        "size": size,
+                        "mtime": mtime,
+                        "ext": ext,
+                        "kind": _classify_ext(ext),
+                    }
+                )
+                if len(results) >= limit:
+                    return results
+    return results
+
+
+def _global_search_sync(query: str, scope: str = "quick", limit: int = 80) -> dict[str, Any]:
+    kw = (query or "").strip()
+    if not kw:
+        return {"query": "", "scope": scope, "items": [], "total": 0, "truncated": False}
+
+    deadline = time.monotonic() + 3.5
+    roots: list[Path] = []
+    max_depth = 4
+    if scope == "quick":
+        roots = [Path(s["path"]) for s in _get_unified_shortcuts()]
+        max_depth = 4
+    elif scope == "all":
+        roots = [Path(s["path"]) for s in _get_unified_shortcuts()] + [Path(d["path"]) for d in _get_drives()]
+        max_depth = 5
+    else:
+        roots = [_resolve_existing_path(scope)]
+        max_depth = 5
+
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    truncated = False
+    for r in roots:
+        if len(items) >= limit or time.monotonic() > deadline:
+            truncated = True
+            break
+        if not (r.exists() and r.is_dir()):
+            continue
+        found = _search_directory_sync(r, kw, max_depth=max_depth, limit=limit - len(items), deadline=deadline)
+        for it in found:
+            norm = os.path.normcase(it["path"])
+            if norm not in seen:
+                seen.add(norm)
+                items.append(it)
+        if time.monotonic() > deadline:
+            truncated = True
+            break
+
+    return {
+        "query": kw,
+        "scope": scope,
+        "items": items[:limit],
+        "total": len(items[:limit]),
+        "truncated": truncated or len(items) >= limit,
+    }
+
+
+SKIP_LARGE_SCAN_DIRS = SKIP_SEARCH_DIRS | {
+    "program files",
+    "program files (x86)",
+    "windowsapps",
+    "$windows.~bt",
+    "$windows.~ws",
+    "onedrivetemp",
+    "system32",
+}
+
+
+def _scan_large_files_sync(
+    root_path: Path,
+    min_mb: int = 50,
+    limit: int = 30,
+    max_seconds: float = 7.5,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    deadline = t0 + max_seconds
+    min_bytes = max(1, min_mb) * 1024 * 1024
+    fallback_bytes = 10 * 1024 * 1024
+    top_heap: list[tuple[int, str, dict[str, Any]]] = []
+    fallback_heap: list[tuple[int, str, dict[str, Any]]] = []
+    folder_totals: dict[str, dict[str, Any]] = {}
+    scanned_files = 0
+    truncated = False
+    root_parts_len = len(root_path.parts)
+
+    for cur_dir, dirnames, filenames in os.walk(root_path, onerror=lambda _: None):
+        if time.monotonic() > deadline:
+            truncated = True
+            break
+        cur_p = Path(cur_dir)
+        dirnames[:] = [
+            d for d in dirnames
+            if d.lower() not in SKIP_LARGE_SCAN_DIRS and not d.startswith("$")
+        ]
+
+        # 归类到磁盘下一级目录，用于输出“最占空间目录 Top 5”
+        rel_parts = cur_p.parts[root_parts_len:]
+        bucket_path = str(root_path / rel_parts[0]) if rel_parts else str(root_path)
+        bucket_name = rel_parts[0] if rel_parts else str(root_path)
+
+        for fname in filenames:
+            fl = fname.lower()
+            if fl in SKIP_LIST_NAMES or fname.startswith("~$"):
+                continue
+            fp = cur_p / fname
+            try:
+                st = fp.stat()
+                sz = int(st.st_size)
+                mtime = int(st.st_mtime)
+            except OSError:
+                continue
+            scanned_files += 1
+            if sz >= fallback_bytes:
+                b = folder_totals.get(bucket_path)
+                if b is None:
+                    b = {"name": bucket_name, "path": bucket_path, "size": 0, "count": 0}
+                    folder_totals[bucket_path] = b
+                b["size"] += sz
+                b["count"] += 1
+
+                ext = Path(fname).suffix.lower()
+                rec = {
+                    "name": fname,
+                    "path": str(fp),
+                    "parent": str(cur_p),
+                    "is_dir": False,
+                    "size": sz,
+                    "mtime": mtime,
+                    "ext": ext,
+                    "kind": _classify_ext(ext),
+                }
+                if sz >= min_bytes:
+                    entry = (sz, str(fp), rec)
+                    if len(top_heap) < limit:
+                        heapq.heappush(top_heap, entry)
+                    elif sz > top_heap[0][0]:
+                        heapq.heapreplace(top_heap, entry)
+                elif len(top_heap) < 8:
+                    entry = (sz, str(fp), rec)
+                    if len(fallback_heap) < limit:
+                        heapq.heappush(fallback_heap, entry)
+                    elif sz > fallback_heap[0][0]:
+                        heapq.heapreplace(fallback_heap, entry)
+
+    if len(top_heap) >= 5 or not fallback_heap:
+        chosen = sorted((e[2] for e in top_heap), key=lambda x: x["size"], reverse=True)
+        effective_min_mb = min_mb
+    else:
+        merged = [e[2] for e in top_heap] + [e[2] for e in fallback_heap]
+        chosen = sorted(merged, key=lambda x: x["size"], reverse=True)[:limit]
+        effective_min_mb = 10
+
+    top_folders = sorted(folder_totals.values(), key=lambda x: x["size"], reverse=True)[:5]
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    return {
+        "path": str(root_path),
+        "items": chosen,
+        "top_folders": top_folders,
+        "total_items_size": sum(x["size"] for x in chosen),
+        "scanned_files": scanned_files,
+        "min_mb": effective_min_mb,
+        "elapsed_ms": elapsed_ms,
+        "truncated": truncated,
+    }
+
+
+def _prune_thumb_cache() -> None:
+    try:
+        files = list(THUMB_CACHE_DIR.glob("*.jpg"))
+        if len(files) <= MAX_THUMB_CACHE_FILES + 100:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for old in files[: len(files) - MAX_THUMB_CACHE_FILES]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _build_thumbnail_sync(file_path: Path, width: int) -> Path:
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    st = file_path.stat()
+    key = hashlib.sha1(f"{file_path}|{st.st_mtime_ns}|{st.st_size}|{width}".encode("utf-8")).hexdigest()
+    cached = THUMB_CACHE_DIR / f"{key}.jpg"
+    if cached.exists() and cached.stat().st_size > 0:
+        return cached
+
+    tmp = THUMB_CACHE_DIR / f"{key}_{secrets.token_hex(4)}.tmp"
+    with Image.open(file_path) as im:
+        # JPEG DCT 快速 1/2~1/8 降采样解码，大幅降低大图 CPU 耗时
+        if (im.format or "").upper() == "JPEG":
+            try:
+                im.draft("RGB", (width * 2, width * 2))
+            except Exception:
+                pass
+        im = ImageOps.exif_transpose(im)
+        if im.mode not in ("RGB", "L"):
+            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                bg = Image.new("RGB", im.size, (255, 255, 255))
+                im_rgba = im.convert("RGBA")
+                bg.paste(im_rgba, mask=im_rgba.split()[-1])
+                im = bg
+            else:
+                im = im.convert("RGB")
+        elif im.mode == "L":
+            im = im.convert("RGB")
+        resample = Image.Resampling.BILINEAR if width <= 400 else Image.Resampling.LANCZOS
+        quality = 72 if width <= 400 else 84
+        im.thumbnail((width, width), resample)
+        im.save(tmp, format="JPEG", quality=quality)
+    tmp.replace(cached)
+    _prune_thumb_cache()
+    return cached
+
+
+def _extract_exif_meta(im: Image.Image) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    try:
+        exif = im.getexif()
+        if not exif:
+            return out
+        w, h = im.size
+        if exif.get(274) in (5, 6, 7, 8):
+            w, h = h, w
+        out["width"] = w
+        out["height"] = h
+
+        make = str(exif.get(271) or "").strip()
+        model = str(exif.get(272) or "").strip()
+        if make and model:
+            out["camera"] = model if make.lower() in model.lower() else f"{make} {model}"
+        elif model or make:
+            out["camera"] = model or make
+
+        dt = str(exif.get(306) or "").strip()
+        ifd = None
+        try:
+            ifd = exif.get_ifd(0x8769)
+        except Exception:
+            ifd = None
+        dto = str((ifd.get(36867) if ifd else None) or exif.get(36867) or dt).strip()
+        if dto:
+            out["taken_at"] = dto
+
+        if ifd:
+            lens = str(ifd.get(42036) or "").strip()
+            if lens:
+                out["lens"] = lens
+            fl = ifd.get(37386)
+            if fl:
+                try:
+                    fv = float(fl)
+                    out["focal_length"] = f"{int(round(fv))}mm" if abs(fv - round(fv)) < 0.05 else f"{fv:.1f}mm"
+                except Exception:
+                    pass
+            fn = ifd.get(33437)
+            if fn:
+                try:
+                    av = float(fn)
+                    out["aperture"] = f"f/{av:.1f}".rstrip("0").rstrip(".")
+                except Exception:
+                    pass
+            et = ifd.get(33434)
+            if et:
+                try:
+                    ev = float(et)
+                    if ev > 0:
+                        out["shutter"] = f"1/{int(round(1.0 / ev))}s" if ev < 0.5 else f"{ev:.1f}s"
+                except Exception:
+                    pass
+            iso = ifd.get(34855)
+            if iso:
+                if isinstance(iso, (tuple, list)) and iso:
+                    iso = iso[0]
+                out["iso"] = f"ISO {iso}"
+    except Exception:
+        pass
+    return out
+
+
+def _build_video_thumbnail_sync(file_path: Path, width: int) -> Path:
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    st = file_path.stat()
+    key = hashlib.sha1(f"vid|{file_path}|{st.st_mtime_ns}|{st.st_size}|{width}".encode("utf-8")).hexdigest()
+    cached = THUMB_CACHE_DIR / f"{key}.jpg"
+    if cached.exists() and cached.stat().st_size > 0:
+        return cached
+
+    import ctypes
+    import win32gui
+    import win32ui
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_ulong),
+            ("Data2", ctypes.c_ushort),
+            ("Data3", ctypes.c_ushort),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _SIZE(ctypes.Structure):
+        _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+    iid = _GUID(0xBCC18B79, 0xBA16, 0x442F, (ctypes.c_ubyte * 8)(0x80, 0xC4, 0x8A, 0x59, 0xC3, 0x0C, 0x46, 0x3B))
+    ole32 = ctypes.windll.ole32
+    shell32 = ctypes.windll.shell32
+    ole32.CoInitialize(None)
+    ptr = ctypes.c_void_p()
+    try:
+        hr = shell32.SHCreateItemFromParsingName(
+            ctypes.c_wchar_p(str(file_path)), None, ctypes.byref(iid), ctypes.byref(ptr)
+        )
+        if hr != 0 or not ptr.value:
+            raise RuntimeError(f"SHCreateItemFromParsingName failed ({hr:#x})")
+        vtable = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        get_image = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, _SIZE, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(vtable[3])
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+        hbm = ctypes.c_void_p()
+        req_sz = max(160, min(width, 480))
+        hr2 = get_image(ptr, _SIZE(req_sz, req_sz), 0x08 | 0x01, ctypes.byref(hbm))
+        release(ptr)
+        ptr = ctypes.c_void_p()
+        if hr2 != 0 or not hbm.value:
+            raise RuntimeError(f"GetImage failed ({hr2:#x})")
+        hbitmap = hbm.value
+        try:
+            bmp_info = win32gui.GetObject(hbitmap)
+            bw, bh = bmp_info.bmWidth, bmp_info.bmHeight
+            hdc_raw = win32gui.GetDC(0)
+            try:
+                hdc = win32ui.CreateDCFromHandle(hdc_raw)
+                memdc = hdc.CreateCompatibleDC()
+                bmp = win32ui.CreateBitmapFromHandle(hbitmap)
+                memdc.SelectObject(bmp)
+                bits = bmp.GetBitmapBits(True)
+                img = Image.frombuffer("RGB", (bw, bh), bits, "raw", "BGRX", 0, 1).copy()
+                memdc.DeleteDC()
+                hdc.DeleteDC()
+            finally:
+                win32gui.ReleaseDC(0, hdc_raw)
+        finally:
+            win32gui.DeleteObject(hbitmap)
+    finally:
+        if ptr.value:
+            vtable = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(ptr)
+        ole32.CoUninitialize()
+
+    img.thumbnail((width, width), Image.Resampling.BILINEAR)
+    tmp = THUMB_CACHE_DIR / f"{key}_{secrets.token_hex(4)}.tmp"
+    img.save(tmp, format="JPEG", quality=76)
+    tmp.replace(cached)
+    _prune_thumb_cache()
+    return cached
+
+
+def _get_image_meta_sync(file_path: Path) -> dict[str, Any]:
+    st = file_path.stat()
+    meta: dict[str, Any] = {
+        "name": file_path.name,
+        "size": int(st.st_size),
+        "width": 0,
+        "height": 0,
+        "format": file_path.suffix.lstrip(".").upper(),
+    }
+    if file_path.suffix.lower() in THUMBNAILABLE_EXTS:
+        with Image.open(file_path) as im:
+            meta["width"], meta["height"] = im.size
+            if im.format:
+                meta["format"] = im.format
+            meta.update(_extract_exif_meta(im))
+    return meta
+
+
+def _cleanup_expired_zips() -> None:
+    now = time.time()
+    expired = [k for k, v in _zip_tokens.items() if now > v["expires"]]
+    for k in expired:
+        info = _zip_tokens.pop(k, None)
+        if info:
+            Path(info["path"]).unlink(missing_ok=True)
+    if ZIP_TMP_DIR.exists():
+        for p in ZIP_TMP_DIR.glob("*.zip"):
+            try:
+                if now - p.stat().st_mtime > 1800:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _build_zip_sync(file_paths: list[Path], out_zip: Path) -> int:
+    ZIP_TMP_DIR.mkdir(parents=True, exist_ok=True)
+    used_names: set[str] = set()
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+        for fp in file_paths:
+            arcname = fp.name
+            stem = fp.stem
+            suffix = fp.suffix
+            counter = 1
+            while arcname.lower() in used_names:
+                arcname = f"{stem} ({counter}){suffix}"
+                counter += 1
+            used_names.add(arcname.lower())
+            zf.write(fp, arcname=arcname)
+    return int(out_zip.stat().st_size)
+
+
+def _extract_docx_text(file_path: Path, max_chars: int = 30000) -> str:
+    paragraphs: list[str] = []
+    total = 0
+    with zipfile.ZipFile(file_path, "r") as zf:
+        if "word/document.xml" not in zf.namelist():
+            return ""
+        xml_bytes = zf.read("word/document.xml")
+    root = ET.fromstring(xml_bytes)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    for p in root.findall(".//w:p", ns):
+        texts = [t.text for t in p.findall(".//w:t", ns) if t.text]
+        line = "".join(texts).strip()
+        if line:
+            paragraphs.append(line)
+            total += len(line) + 1
+            if total >= max_chars:
+                break
+    return "\n\n".join(paragraphs)
+
+
+def _content_disposition(filename: str, as_attachment: bool) -> str:
+    disp = "attachment" if as_attachment else "inline"
+    ascii_fallback = "".join(c if 32 <= ord(c) < 127 and c not in '"\\;' else "_" for c in filename) or "file"
+    utf8_quoted = urllib.parse.quote(filename, safe="")
+    return f'{disp}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_quoted}'
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    yield
+    global _http_session
+    if _http_session is not None and not _http_session.closed:
+        await _http_session.close()
+        _http_session = None
+
+
+async def _get_http_session() -> aiohttp.ClientSession:
+    global _http_session
+    if _http_session is None or _http_session.closed:
+        conn = aiohttp.TCPConnector(limit=32, keepalive_timeout=60, ttl_dns_cache=300)
+        _http_session = aiohttp.ClientSession(connector=conn)
+    return _http_session
+
+
+app = FastAPI(title="PCFileWeb", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+
+@app.middleware("http")
+async def _tailscale_only_guard(request: Request, call_next):
+    if CONFIG.get("tailscale_only", False):
+        peer = request.client.host if request.client else ""
+        if not _is_tailscale_or_local_ip(peer):
+            return JSONResponse(
+                {"detail": "已开启「仅允许本机与 Tailscale 内网访问」，陌生局域网访问已被拦截。"},
+                status_code=403,
+            )
+    return await call_next(request)
+
+
+class LoginReq(BaseModel):
+    password: str
+
+
+class ChangePwdReq(BaseModel):
+    old_password: str
+    new_password: str
+
+
+class SendQQReq(BaseModel):
+    path: str
+
+
+class BatchPathsReq(BaseModel):
+    paths: list[str]
+
+
+class FavoriteToggleReq(BaseModel):
+    path: str
+    name: str = ""
+
+
+class ShortcutUpdateReq(BaseModel):
+    action: str  # add | remove | move_up | move_down | pin_top | reset
+    path: str = ""
+    name: str = ""
+
+
+class MkdirReq(BaseModel):
+    parent_dir: str
+    name: str
+
+
+class SettingsUpdateReq(BaseModel):
+    site_name: str | None = None
+    site_icon: str | None = None
+    upload_dir: str | None = None
+    qq_target_id: str | int | None = None
+    llbot_mode: str | None = None
+    tailscale_only: bool | None = None
+
+
+class SessionRevokeReq(BaseModel):
+    sid: str | None = None
+    others: bool = False
+
+
+def _get_llbot_mode() -> str:
+    mode = str(CONFIG.get("llbot_mode") or "").strip().lower()
+    if mode in ("cloud", "local"):
+        return mode
+    cfg_url = str(CONFIG.get("llbot_ws_url") or "").strip()
+    if cfg_url and _is_remote_llbot(cfg_url):
+        return "cloud"
+    return "local"
+
+
+def _get_llbot_ws_info() -> tuple[str, str]:
+    mode = _get_llbot_mode()
+    if mode == "cloud":
+        url = str(CONFIG.get("cloud_llbot_ws_url") or CONFIG.get("llbot_ws_url") or CLOUD_LLBOT_DEFAULT_URL).strip()
+        token = str(CONFIG.get("llbot_ws_token") or "").strip()
+        return url, token
+    url = "ws://127.0.0.1:3001"
+    token = ""
+    try:
+        if LLBOT_CONFIG_PATH.exists():
+            llcfg = json.loads(LLBOT_CONFIG_PATH.read_text(encoding="utf-8-sig"))
+            for conn in llcfg.get("ob11", {}).get("connect", []):
+                if conn.get("type") == "ws" and conn.get("enable"):
+                    host = conn.get("host") or "127.0.0.1"
+                    port = conn.get("port") or 3001
+                    url = f"ws://{host}:{port}"
+                    token = conn.get("token") or ""
+                    break
+    except Exception:
+        pass
+    return url, token
+
+
+def _is_remote_llbot(ws_url: str) -> bool:
+    host = (urllib.parse.urlparse(ws_url).hostname or "").strip().lower()
+    return host not in ("", "127.0.0.1", "localhost", "::1")
+
+
+def _is_tailscale_or_local_ip(ip: str) -> bool:
+    s = (ip or "").strip()
+    if s in ("127.0.0.1", "::1", "localhost"):
+        return True
+    parts = s.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        p0, p1 = int(parts[0]), int(parts[1])
+        return p0 == 100 and 64 <= p1 <= 127
+    return False
+
+
+def _get_real_client_ip(request: Request) -> str:
+    """仅当直连来源为可信反代（本机或 Tailscale 内网）时才信任 X-Real-IP / X-Forwarded-For，防伪造绕过限流。"""
+    peer = (request.client.host if request.client else "") or "unknown"
+    if _is_tailscale_or_local_ip(peer):
+        x_real = (request.headers.get("x-real-ip") or "").strip()
+        if x_real:
+            return x_real
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first
+    return peer
+
+
+def _is_https_request(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    peer = request.client.host if request.client else ""
+    if _is_tailscale_or_local_ip(peer):
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        return proto == "https"
+    return False
+
+
+def _cleanup_llbot_fetch_tokens() -> None:
+    now = time.time()
+    for k in [k for k, v in _llbot_fetch_tokens.items() if now > v["expires"]]:
+        _llbot_fetch_tokens.pop(k, None)
+
+
+def _is_cloud_path(raw: str | None) -> bool:
+    return (raw or "").strip().lower().startswith("cloud://")
+
+
+def _cloud_rel(raw: str | None) -> str:
+    s = (raw or "").strip()
+    if s.lower().startswith("cloud://"):
+        s = s[8:]
+    s = s.replace("\\", "/").strip("/")
+    parts = [p for p in s.split("/") if p and p != "."]
+    if any(p == ".." for p in parts):
+        raise HTTPException(status_code=400, detail="非法云端路径")
+    return "/".join(parts)
+
+
+def _cloud_uri(rel: str) -> str:
+    return f"cloud://{rel}" if rel else "cloud://"
+
+
+def _cloud_fs_info() -> tuple[str, str]:
+    base = str(CONFIG.get("cloud_fs_url") or "").strip().rstrip("/")
+    tok = str(CONFIG.get("cloud_fs_token") or CONFIG.get("llbot_ws_token") or "").strip()
+    return base, tok
+
+
+async def _cloud_json(
+    method: str,
+    api_path: str,
+    params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    base, tok = _cloud_fs_info()
+    headers = {"X-Cloud-Token": tok} if tok else {}
+    try:
+        sess = await _get_http_session()
+        async with sess.request(
+            method,
+            f"{base}{api_path}",
+            params=params,
+            json=json_body,
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            data = await resp.json(content_type=None)
+            if resp.status >= 400:
+                raise HTTPException(status_code=resp.status, detail=data.get("detail") or f"云端目录报错 ({resp.status})")
+            return data
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="云端空间云盘接口未启动或暂时离线，请在服务器启动 cloud-fs 服务后重试")
+
+
+async def _get_cloud_drive_info(force: bool = False) -> dict[str, Any]:
+    now = time.time()
+    if not force and _cloud_info_cache["data"] is not None and now - _cloud_info_cache["ts"] < 10.0:
+        return _cloud_info_cache["data"]
+    base, tok = _cloud_fs_info()
+    fallback = {
+        "name": "云端空间 (24h)",
+        "path": "cloud://",
+        "online": False,
+        "free": 0,
+        "used": 0,
+        "total": 0,
+        "used_percent": 0.0,
+    }
+    if not base or not tok:
+        _cloud_info_cache["ts"] = now
+        _cloud_info_cache["data"] = fallback
+        return fallback
+    try:
+        data = await _cloud_json("GET", "/api/info", timeout=1.6)
+        res = {
+            "name": data.get("name") or "云端空间 (24h)",
+            "path": "cloud://",
+            "online": True,
+            "free": int(data.get("free") or 0),
+            "used": int(data.get("used") or 0),
+            "total": int(data.get("total") or 0),
+            "used_percent": float(data.get("used_percent") or 0.0),
+        }
+    except Exception:
+        res = fallback
+    _cloud_info_cache["ts"] = now
+    _cloud_info_cache["data"] = res
+    return res
+
+
+def _build_cloud_thumb_sync(img_bytes: bytes, cache_key: str, width: int) -> Path:
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(f"{cache_key}|{width}".encode("utf-8")).hexdigest()
+    out = THUMB_CACHE_DIR / f"cloud_{digest}.jpg"
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    with Image.open(io.BytesIO(img_bytes)) as im:
+        im = ImageOps.exif_transpose(im)
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        elif im.mode == "L":
+            im = im.convert("RGB")
+        im.thumbnail((width, width))
+        im.save(out, format="JPEG", quality=82, optimize=True)
+    return out
+
+
+async def _send_cloud_file_via_llbot(cloud_path: str, target_qq: int) -> tuple[str, str]:
+    rel = _cloud_rel(cloud_path)
+    if not rel:
+        raise HTTPException(status_code=400, detail="只能发送文件，不能发送文件夹")
+    fname = rel.split("/")[-1]
+    ws_url, token = _get_llbot_ws_info()
+    container_path = f"/shared/cloud_workspace/{rel}"
+    try:
+        await _ws_upload_private_file(ws_url, token, target_qq, container_path, fname)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"无法连接上海云端 LLBot：{e}")
+    parent_rel = "/".join(rel.split("/")[:-1])
+    return fname, _cloud_uri(parent_rel)
+
+
+async def _ws_upload_private_file(
+    ws_url: str,
+    token: str,
+    target_qq: int,
+    file_param: str,
+    display_name: str,
+) -> dict[str, Any]:
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    echo_id = f"pcfileweb_{secrets.token_hex(6)}"
+    payload = {
+        "action": "upload_private_file",
+        "params": {
+            "user_id": int(target_qq),
+            "file": file_param,
+            "name": display_name,
+        },
+        "echo": echo_id,
+    }
+    sess = await _get_http_session()
+    async with sess.ws_connect(ws_url, headers=headers, timeout=12) as ws:
+        await ws.send_json(payload)
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            remain = max(1.0, deadline - time.time())
+            msg = await ws.receive(timeout=remain)
+            if msg.type == aiohttp.WSMsgType.TEXT:
+                data = json.loads(msg.data)
+                if data.get("echo") == echo_id:
+                    if data.get("status") == "ok":
+                        return data
+                    err_msg = data.get("message") or data.get("wording") or str(data)
+                    raise HTTPException(status_code=502, detail=f"LLBot 发送失败：{err_msg}")
+            elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                raise HTTPException(status_code=502, detail="LLBot WebSocket 连接异常断开（请核对 Token）")
+    raise HTTPException(status_code=504, detail="等待 QQ 上传文件超时（可能文件较大或网络波动）")
+
+
+async def _send_file_via_llbot(file_path: Path, target_qq: int) -> dict[str, Any]:
+    ws_url, token = _get_llbot_ws_info()
+    remote = _is_remote_llbot(ws_url)
+    fetch_tok = ""
+    try:
+        if not remote:
+            return await _ws_upload_private_file(ws_url, token, target_qq, str(file_path), file_path.name)
+
+        _cleanup_llbot_fetch_tokens()
+        fetch_tok = secrets.token_urlsafe(24)
+        _llbot_fetch_tokens[fetch_tok] = {
+            "path": str(file_path),
+            "expires": time.time() + 240,
+        }
+        port = int(os.environ.get("PCFILEWEB_PORT") or CONFIG.get("port", 8090))
+        ts_base = _detect_access_urls().get("tailscale") or f"http://127.0.0.1:{port}"
+        fetch_url = f"{ts_base}/api/llbot-fetch/{fetch_tok}"
+        try:
+            return await _ws_upload_private_file(ws_url, token, target_qq, fetch_url, file_path.name)
+        except HTTPException as first_err:
+            if first_err.status_code == 502 and file_path.stat().st_size <= 25 * 1024 * 1024:
+                b64 = await asyncio.to_thread(lambda: base64.b64encode(file_path.read_bytes()).decode("ascii"))
+                return await _ws_upload_private_file(ws_url, token, target_qq, f"base64://{b64}", file_path.name)
+            raise
+    except HTTPException:
+        raise
+    except Exception as e:
+        hint = (
+            "无法连接上海云端 LLBot（请确认云端 LLBot 正向 WS 3001 已启用、Token 一致且 Tailscale 在线）"
+            if remote
+            else "无法连接本地 LLBot（请确认桌面 LLBot 正在运行且小号已登录）"
+        )
+        raise HTTPException(status_code=503, detail=f"{hint}：{e}")
+    finally:
+        if fetch_tok:
+            _llbot_fetch_tokens.pop(fetch_tok, None)
+
+
+@app.get("/")
+async def serve_index(request: Request) -> Response:
+    st = INDEX_HTML_PATH.stat()
+    etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": "no-cache"},
+        )
+    return HTMLResponse(
+        INDEX_HTML_PATH.read_text(encoding="utf-8"),
+        headers={
+            "ETag": etag,
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
+def _ensure_apple_touch_icon() -> Path:
+    custom_path = BASE_DIR / "custom_icon.png"
+    if custom_path.exists() and custom_path.stat().st_size > 0:
+        return custom_path
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    icon_path = THUMB_CACHE_DIR / "apple_touch_icon_180.png"
+    if not icon_path.exists() or icon_path.stat().st_size == 0:
+        scale = 2
+        sz = 180 * scale
+        img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([0, 0, sz - 1, sz - 1], radius=40 * scale, fill=(0, 122, 255, 255))
+        # White folder silhouette
+        draw.rounded_rectangle([34 * scale, 50 * scale, 82 * scale, 84 * scale], radius=10 * scale, fill=(255, 255, 255, 255))
+        draw.polygon([(70 * scale, 50 * scale), (86 * scale, 50 * scale), (96 * scale, 64 * scale), (70 * scale, 64 * scale)], fill=(255, 255, 255, 255))
+        draw.rounded_rectangle([34 * scale, 62 * scale, 146 * scale, 130 * scale], radius=14 * scale, fill=(255, 255, 255, 255))
+        img = img.resize((180, 180), Image.Resampling.LANCZOS)
+        # Flatten on solid #007AFF background for crisp iOS Home Screen icon
+        bg = Image.new("RGB", (180, 180), (0, 122, 255))
+        bg.paste(img, (0, 0), img)
+        bg.save(icon_path, format="PNG", optimize=True)
+    return icon_path
+
+
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+@app.get("/favicon.ico")
+async def serve_apple_touch_icon() -> FileResponse:
+    icon_path = await asyncio.to_thread(_ensure_apple_touch_icon)
+    return FileResponse(
+        path=str(icon_path),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/login-bg.webp")
+async def serve_login_bg() -> FileResponse:
+    bg_path = BASE_DIR / "login_bg.webp"
+    if not bg_path.is_file():
+        raise HTTPException(status_code=404, detail="背景图不存在")
+    return FileResponse(
+        path=str(bg_path),
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/manifest.json")
+async def serve_web_manifest() -> JSONResponse:
+    site_name = str(CONFIG.get("site_name") or "PC Mobile Drive")
+    manifest = {
+        "name": site_name,
+        "short_name": site_name,
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f2f3f7",
+        "theme_color": "#007aff",
+        "icons": [
+            {
+                "src": "/apple-touch-icon.png?v=2",
+                "sizes": "180x180",
+                "type": "image/png",
+                "purpose": "any maskable",
+            }
+        ],
+    }
+    return JSONResponse(
+        manifest,
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+def _get_cache_stats_sync(force: bool = False) -> dict[str, int]:
+    now = time.time()
+    if not force and _cache_stats_cache["data"] is not None and now - _cache_stats_cache["ts"] < 15.0:
+        return _cache_stats_cache["data"]
+    thumb_count = 0
+    thumb_bytes = 0
+    if THUMB_CACHE_DIR.exists():
+        for p in THUMB_CACHE_DIR.iterdir():
+            if p.is_file():
+                try:
+                    thumb_bytes += p.stat().st_size
+                    thumb_count += 1
+                except OSError:
+                    pass
+    zip_count = 0
+    zip_bytes = 0
+    if ZIP_TMP_DIR.exists():
+        for p in ZIP_TMP_DIR.iterdir():
+            if p.is_file():
+                try:
+                    zip_bytes += p.stat().st_size
+                    zip_count += 1
+                except OSError:
+                    pass
+    res = {
+        "thumb_count": thumb_count,
+        "thumb_bytes": thumb_bytes,
+        "zip_count": zip_count,
+        "zip_bytes": zip_bytes,
+        "total_bytes": thumb_bytes + zip_bytes,
+    }
+    _cache_stats_cache["ts"] = now
+    _cache_stats_cache["data"] = res
+    return res
+
+
+def _clear_cache_sync() -> dict[str, int]:
+    removed = 0
+    freed = 0
+    for d in (THUMB_CACHE_DIR, ZIP_TMP_DIR):
+        if d.exists():
+            for p in d.iterdir():
+                if p.is_file():
+                    try:
+                        sz = p.stat().st_size
+                        p.unlink(missing_ok=True)
+                        removed += 1
+                        freed += sz
+                    except OSError:
+                        pass
+    _zip_tokens.clear()
+    _large_scan_cache.clear()
+    _cache_stats_cache["ts"] = 0.0
+    _cache_stats_cache["data"] = None
+    _settings_probe_cache["ts"] = 0.0
+    _settings_probe_cache["data"] = None
+    return {"removed_files": removed, "freed_bytes": freed}
+
+
+def _probe_tcp_sync(host: str, port: int, timeout: float = 0.9) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+async def _probe_llbot_status() -> tuple[bool, bool, str]:
+    """真正探测 LLBot WS 通道连通性及 QQ 账号在线状态（data.online）。"""
+    ws_url, token = _get_llbot_ws_info()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        sess = await _get_http_session()
+        async with sess.ws_connect(ws_url, headers=headers, timeout=2.5, heartbeat=None) as ws:
+            echo = f"st_{secrets.token_hex(4)}"
+            await ws.send_json({"action": "get_status", "params": {}, "echo": echo})
+            deadline = time.time() + 2.0
+            while time.time() < deadline:
+                rem = max(0.1, deadline - time.time())
+                msg = await asyncio.wait_for(ws.receive(), timeout=rem)
+                if msg.type == aiohttp.WSMsgType.TEXT:
+                    try:
+                        payload = json.loads(msg.data)
+                    except Exception:
+                        continue
+                    if payload.get("echo") == echo:
+                        data = payload.get("data") or {}
+                        qq_online = bool(data.get("online"))
+                        return True, qq_online, ws_url
+                elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                    break
+            return True, False, ws_url
+    except Exception:
+        return False, False, ws_url
+
+
+def _probe_tailscale_sync(force: bool = False) -> dict[str, Any]:
+    now = time.time()
+    if not force and _tailscale_cache["data"] is not None and now - _tailscale_cache["ts"] < 10.0:
+        return _tailscale_cache["data"]
+    res: dict[str, Any] = {
+        "ok": False,
+        "self_ip": "",
+        "dns_name": "",
+        "https_ready": False,
+        "serve_https": False,
+        "serve_http": False,
+        "peers_online": 0,
+        "detail": "未检测到 Tailscale",
+    }
+    if TAILSCALE_EXE.exists():
+        try:
+            creationflags = 0x08000000 if os.name == "nt" else 0
+            out = subprocess.run(
+                [str(TAILSCALE_EXE), "status", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                creationflags=creationflags,
+            )
+            if out.returncode == 0 and out.stdout:
+                data = json.loads(out.stdout)
+                state = str(data.get("BackendState") or "")
+                self_info = data.get("Self") or {}
+                ips = self_info.get("TailscaleIPs") or []
+                ipv4 = next((ip for ip in ips if "." in str(ip)), "")
+                dns_name = str(self_info.get("DNSName") or "").strip().rstrip(".")
+                cert_domains = [str(x).strip().rstrip(".") for x in (data.get("CertDomains") or []) if x]
+                peers = data.get("Peer") or {}
+                online_peers = sum(1 for p in peers.values() if isinstance(p, dict) and p.get("Online"))
+                peer_gateway_dns = ""
+                for p in peers.values():
+                    if isinstance(p, dict):
+                        pdns = str(p.get("DNSName") or "").strip().rstrip(".")
+                        if False:
+                            peer_gateway_dns = pdns
+                            break
+                serve_https = False
+                serve_http = False
+                if state == "Running":
+                    try:
+                        sout = subprocess.run(
+                            [str(TAILSCALE_EXE), "serve", "status", "--json"],
+                            capture_output=True,
+                            text=True,
+                            timeout=1.5,
+                            creationflags=creationflags,
+                        )
+                        raw_serve = (sout.stdout or "").strip()
+                        if sout.returncode == 0 and raw_serve and raw_serve != "{}":
+                            try:
+                                sdata = json.loads(raw_serve)
+                            except Exception:
+                                sdata = {}
+                            if isinstance(sdata, dict):
+                                web_cfg = sdata.get("Web") or {}
+                                tcp_cfg = sdata.get("TCP") or {}
+                                if isinstance(web_cfg, dict):
+                                    for k in web_cfg.keys():
+                                        ks = str(k)
+                                        if ks.endswith(":443") or ks == "443":
+                                            serve_https = True
+                                        elif ks.endswith(":80") or ks == "80":
+                                            serve_http = True
+                                if isinstance(tcp_cfg, dict):
+                                    for k, v in tcp_cfg.items():
+                                        ks = str(k)
+                                        if ks == "443" or (isinstance(v, dict) and v.get("HTTPS")):
+                                            serve_https = True
+                                        elif ks == "80":
+                                            serve_http = True
+                            if not serve_https and (":443" in raw_serve or "https://" in raw_serve.lower()):
+                                serve_https = True
+                    except Exception:
+                        pass
+                    res = {
+                        "ok": True,
+                        "self_ip": ipv4,
+                        "dns_name": dns_name,
+                        "peer_gateway_dns": peer_gateway_dns,
+                        "https_ready": bool(cert_domains),
+                        "serve_https": serve_https,
+                        "serve_http": serve_http,
+                        "peers_online": online_peers,
+                        "detail": f"{ipv4 or '已连接'} · {online_peers} 台设备在线",
+                    }
+                else:
+                    res = {
+                        "ok": False,
+                        "self_ip": ipv4,
+                        "dns_name": dns_name,
+                        "peer_gateway_dns": peer_gateway_dns,
+                        "https_ready": bool(cert_domains),
+                        "serve_https": False,
+                        "serve_http": False,
+                        "peers_online": 0,
+                        "detail": f"状态：{state or '未运行'}",
+                    }
+        except Exception as e:
+            res["detail"] = f"检测失败：{e}"
+    _tailscale_cache["ts"] = now
+    _tailscale_cache["data"] = res
+    return res
+
+
+def _detect_access_urls() -> dict[str, str]:
+    port = int(os.environ.get("PCFILEWEB_PORT") or CONFIG.get("port", 8090))
+    tailscale_ip = ""
+    lan_ip = ""
+    if psutil is not None:
+        try:
+            for _, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    if addr.family == socket.AF_INET:
+                        ip = addr.address
+                        if ip.startswith("127.") or ip.startswith("169.254."):
+                            continue
+                        parts = ip.split(".")
+                        if len(parts) == 4:
+                            p0, p1 = int(parts[0]), int(parts[1])
+                            if p0 == 100 and 64 <= p1 <= 127 and not tailscale_ip:
+                                tailscale_ip = ip
+                            elif (p0 == 192 and p1 == 168) or p0 == 10 or (p0 == 172 and 16 <= p1 <= 31):
+                                if not lan_ip:
+                                    lan_ip = ip
+        except Exception:
+            pass
+    urls: dict[str, str] = {}
+    ts = _probe_tailscale_sync(force=False)
+    peer_gw = str(ts.get("peer_gateway_dns") or "").strip()
+    if peer_gw:
+        urls["cloud_gateway"] = f"https://{peer_gw}"
+    dns_name = str(ts.get("dns_name") or "").strip()
+    if dns_name:
+        if ts.get("serve_https"):
+            urls["ts_https"] = f"https://{dns_name}"
+        elif ts.get("serve_http"):
+            urls["ts_http"] = f"http://{dns_name}"
+        else:
+            urls["ts_domain"] = f"http://{dns_name}:{port}"
+    if tailscale_ip:
+        urls["tailscale"] = f"http://{tailscale_ip}:{port}"
+    if lan_ip:
+        urls["lan"] = f"http://{lan_ip}:{port}"
+    return urls
+
+
+@app.get("/api/me")
+async def api_me(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    return {
+        "authenticated": _verify_token(pcfileweb_session),
+        "site_name": CONFIG.get("site_name") or "PC Mobile Drive",
+        "site_icon": CONFIG.get("site_icon") or "🏠",
+        "upload_dir": CONFIG.get("upload_dir", str(UPLOAD_DIR)),
+        "qq_target_id": int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID)),
+        "qq_max_file_mb": int(CONFIG.get("qq_max_file_mb", QQ_MAX_FILE_MB)),
+    }
+
+
+@app.get("/api/settings-info")
+async def api_settings_info(
+    request: Request,
+    refresh: int = Query(0),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    _touch_session(pcfileweb_session, request)
+    force = bool(refresh)
+    now = time.time()
+    cached = False
+    if not force and _settings_probe_cache["data"] is not None and now - _settings_probe_cache["ts"] < 8.0:
+        probes = _settings_probe_cache["data"]
+        cached = True
+    else:
+        astr_parsed = urllib.parse.urlparse(CLOUD_ASTRBOT_WEBUI_URL)
+        cache_stats, (llbot_ok, qq_online, llbot_url), cloud_drive, ts_info, astrbot_ok = await asyncio.gather(
+            asyncio.to_thread(_get_cache_stats_sync, force),
+            _probe_llbot_status(),
+            _get_cloud_drive_info(force=force),
+            asyncio.to_thread(_probe_tailscale_sync, force),
+            asyncio.to_thread(_probe_tcp_sync, astr_parsed.hostname, astr_parsed.port or 6185, 0.9) if astr_parsed.hostname else asyncio.sleep(0, result=False),
+        )
+        probes = {
+            "cache": cache_stats,
+            "llbot_ok": llbot_ok,
+            "qq_online": qq_online,
+            "llbot_url": llbot_url,
+            "cloud_drive": cloud_drive,
+            "ts_info": ts_info,
+            "astrbot_ok": astrbot_ok,
+        }
+        _settings_probe_cache["ts"] = now
+        _settings_probe_cache["data"] = probes
+
+    llbot_mode = _get_llbot_mode()
+    cloud_drive = probes["cloud_drive"]
+    ts_info = probes["ts_info"]
+    llbot_ok = probes["llbot_ok"]
+    qq_online = bool(probes.get("qq_online"))
+    astrbot_ok = probes["astrbot_ok"]
+    qq_ok = bool(llbot_ok and qq_online and (llbot_mode == "local" or astrbot_ok))
+    if not llbot_ok:
+        qq_detail = "云端 3001 未响应" if llbot_mode == "cloud" else "本地 LLBot 未运行"
+    elif not qq_online:
+        qq_detail = "QQ 已掉线（请到 3080 重新扫码）" if llbot_mode == "cloud" else "本地 QQ 未登录"
+    elif llbot_mode == "cloud" and not astrbot_ok:
+        qq_detail = "QQ 在线，AstrBot 6185 未响应"
+    else:
+        qq_detail = f"{'云端' if llbot_mode == 'cloud' else '本地'} QQ 在线"
+    return {
+        "version": APP_VERSION,
+        "started_at": SERVER_START_STR,
+        "uptime_seconds": max(0, int(time.time() - SERVER_START_TS)),
+        "site_name": CONFIG.get("site_name") or "PC Mobile Drive",
+        "site_icon": CONFIG.get("site_icon") or "🏠",
+        "upload_dir": CONFIG.get("upload_dir", str(UPLOAD_DIR)),
+        "qq_target_id": int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID)),
+        "qq_max_file_mb": int(CONFIG.get("qq_max_file_mb", QQ_MAX_FILE_MB)),
+        "llbot_mode": llbot_mode,
+        "llbot_online": bool(llbot_ok and qq_online),
+        "llbot_tcp_online": llbot_ok,
+        "llbot_url": probes["llbot_url"],
+        "tailscale_only": bool(CONFIG.get("tailscale_only", False)),
+        "cloud_llbot_webui": CLOUD_LLBOT_WEBUI_URL,
+        "cloud_astrbot_webui": CLOUD_ASTRBOT_WEBUI_URL,
+        "cloud_drive": cloud_drive,
+        "system_status": {
+            "laptop": {"ok": True, "label": "笔记本", "detail": f"网盘服务在线 · 已运行 {max(0, int((time.time() - SERVER_START_TS)//60))} 分"},
+            "cloud_fs": {
+                "ok": bool(cloud_drive.get("online")),
+                "label": "上海云盘",
+                "detail": f"24h 在线 · 已用 {cloud_drive.get('used_percent', 0)}%" if cloud_drive.get("online") else "cloud-fs (8091) 未响应",
+            },
+            "qq_bot": {"ok": qq_ok, "label": "QQ 机器人", "detail": qq_detail},
+            "tailscale": {"ok": bool(ts_info.get("ok")), "label": "Tailscale", "detail": ts_info.get("detail") or "未连接"},
+        },
+        "cache": probes["cache"],
+        "urls": _detect_access_urls(),
+        "sessions_count": len(_sessions),
+        "cached": cached,
+    }
+
+
+@app.post("/api/settings/update")
+async def api_settings_update(
+    req: SettingsUpdateReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if req.site_name is not None:
+        name = req.site_name.strip()
+        if not name or len(name) > 24:
+            raise HTTPException(status_code=400, detail="站点名称需为 1~24 个字")
+        CONFIG["site_name"] = name
+    if req.site_icon is not None:
+        icon = req.site_icon.strip()
+        if not icon or len(icon) > 8:
+            raise HTTPException(status_code=400, detail="图标不能为空且不超过 8 个字符")
+        CONFIG["site_icon"] = icon
+    if req.upload_dir is not None:
+        if _is_cloud_path(req.upload_dir):
+            CONFIG["upload_dir"] = _cloud_uri(_cloud_rel(req.upload_dir))
+        else:
+            real_up = _resolve_upload_target(req.upload_dir)
+            CONFIG["upload_dir"] = str(real_up)
+    if req.qq_target_id is not None:
+        qq_str = str(req.qq_target_id).strip()
+        if not qq_str.isdigit() or not (5 <= len(qq_str) <= 15):
+            raise HTTPException(status_code=400, detail="请输入正确的 QQ 号（5~15 位数字）")
+        CONFIG["qq_target_id"] = int(qq_str)
+    if req.llbot_mode is not None:
+        mode = req.llbot_mode.strip().lower()
+        if mode not in ("cloud", "local"):
+            raise HTTPException(status_code=400, detail="无效的发 QQ 通道模式")
+        if CONFIG.get("llbot_ws_url") and _is_remote_llbot(str(CONFIG.get("llbot_ws_url"))):
+            CONFIG["cloud_llbot_ws_url"] = CONFIG["llbot_ws_url"]
+        CONFIG["llbot_mode"] = mode
+        _settings_probe_cache["ts"] = 0.0
+        _settings_probe_cache["data"] = None
+    if req.tailscale_only is not None:
+        CONFIG["tailscale_only"] = bool(req.tailscale_only)
+    _save_config()
+    asyncio.create_task(_push_standby_config_to_cloud())
+    return {
+        "ok": True,
+        "site_name": CONFIG.get("site_name") or "PC Mobile Drive",
+        "site_icon": CONFIG.get("site_icon") or "🏠",
+        "upload_dir": CONFIG.get("upload_dir", str(UPLOAD_DIR)),
+        "qq_target_id": int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID)),
+        "llbot_mode": _get_llbot_mode(),
+        "tailscale_only": bool(CONFIG.get("tailscale_only", False)),
+    }
+
+
+def _build_standby_config_dict() -> dict[str, Any]:
+    return {
+        "password_hash": CONFIG.get("password_hash") or "",
+        "secret_key": CONFIG.get("secret_key") or "",
+        "site_name": CONFIG.get("site_name") or "PC Mobile Drive",
+        "site_icon": CONFIG.get("site_icon") or "🏠",
+        "qq_target_id": int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID)),
+        "qq_max_file_mb": int(CONFIG.get("qq_max_file_mb", QQ_MAX_FILE_MB)),
+        "llbot_ws_token": str(CONFIG.get("llbot_ws_token") or ""),
+    }
+
+
+async def _push_standby_config_to_cloud() -> None:
+    base, tok = _cloud_fs_info()
+    if not base or not tok:
+        return
+    try:
+        sess = await _get_http_session()
+        async with sess.post(
+            f"{base}/api/sync-config",
+            json=_build_standby_config_dict(),
+            headers={"X-Cloud-Token": tok},
+            timeout=aiohttp.ClientTimeout(total=3.0),
+        ) as resp:
+            await resp.read()
+    except Exception:
+        pass
+
+
+@app.get("/api/cloud-sync-bundle")
+async def api_cloud_sync_bundle(request: Request) -> Response:
+    client_ip = request.client.host if request.client else ""
+    if not _is_tailscale_or_local_ip(client_ip):
+        raise HTTPException(status_code=403, detail="仅允许 Tailscale 内网或本机访问")
+    _, tok = _cloud_fs_info()
+    got = (request.headers.get("X-Cloud-Token") or "").strip()
+    if not tok or not hmac.compare_digest(got, tok):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    standby_py = BASE_DIR / "cloud_fs_standby.py"
+    if not standby_py.is_file():
+        raise HTTPException(status_code=404, detail="cloud_fs_standby.py 不存在")
+    icon_path = await asyncio.to_thread(_ensure_apple_touch_icon)
+    cfg_bytes = json.dumps(_build_standby_config_dict(), ensure_ascii=False, indent=2).encode("utf-8")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=6) as tf:
+        files_to_pack = [
+            ("cloud_fs.py", standby_py.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")),
+            ("web_standby/index.html", INDEX_HTML_PATH.read_bytes()),
+            ("web_standby/custom_icon.png", icon_path.read_bytes()),
+            ("web_standby/standby_config.json", cfg_bytes),
+        ]
+        for arcname, raw in files_to_pack:
+            ti = tarfile.TarInfo(name=arcname)
+            ti.size = len(raw)
+            ti.mode = 0o644
+            tf.addfile(ti, io.BytesIO(raw))
+    return Response(content=buf.getvalue(), media_type="application/gzip", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/qrcode")
+async def api_qrcode(
+    text: str = Query(..., min_length=1, max_length=512),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> Response:
+    _require_auth(pcfileweb_session)
+    qr = qrcode.QRCode(border=2, box_size=8, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(text)
+    qr.make(fit=True)
+    img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@app.get("/api/sessions")
+async def api_sessions(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    cur_sid = _touch_session(pcfileweb_session, request)
+    now = int(time.time())
+    expired = [k for k, v in _sessions.items() if int(v.get("exp") or 0) <= now]
+    for k in expired:
+        _sessions.pop(k, None)
+    if expired:
+        _save_sessions(force=True)
+    items = []
+    for sid, v in _sessions.items():
+        items.append({
+            "sid": sid,
+            "device": v.get("device") or "未知设备",
+            "ip": v.get("ip") or "未知",
+            "login_at": int(v.get("login_at") or 0),
+            "last_seen": int(v.get("last_seen") or 0),
+            "is_current": sid == cur_sid,
+        })
+    items.sort(key=lambda x: (not x["is_current"], -x["last_seen"]))
+    return {"items": items, "total": len(items)}
+
+
+@app.post("/api/sessions/revoke")
+async def api_sessions_revoke(
+    req: SessionRevokeReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    cur_sid = _extract_sid(pcfileweb_session)
+    removed = 0
+    if req.others:
+        for sid in list(_sessions.keys()):
+            if sid != cur_sid:
+                _sessions.pop(sid, None)
+                _revoked_sids.add(sid)
+                removed += 1
+    elif req.sid:
+        if req.sid == cur_sid:
+            raise HTTPException(status_code=400, detail="当前设备请使用「退出登录」")
+        if req.sid in _sessions:
+            _sessions.pop(req.sid, None)
+            _revoked_sids.add(req.sid)
+            removed = 1
+    _save_sessions(force=True)
+    return {"ok": True, "removed": removed, "total": len(_sessions)}
+
+
+@app.post("/api/cache/clear")
+async def api_cache_clear(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    res = await asyncio.to_thread(_clear_cache_sync)
+    return {"ok": True, **res}
+
+
+@app.post("/api/login")
+async def api_login(req: LoginReq, request: Request, response: Response) -> dict[str, Any]:
+    client_ip = _get_real_client_ip(request)
+    now = time.time()
+    recent = [t for t in _login_failures.get(client_ip, []) if now - t < LOGIN_WINDOW_SECONDS]
+    if len(recent) >= MAX_LOGIN_FAILS:
+        wait_sec = max(1, int(LOGIN_WINDOW_SECONDS - (now - min(recent))))
+        wm, ws = divmod(wait_sec, 60)
+        wait_txt = f"{wm} 分 {ws} 秒" if wm > 0 else f"{ws} 秒"
+        raise HTTPException(status_code=429, detail=f"密码错误次数过多，已暂时锁定，请 {wait_txt} 后再试")
+
+    if not _verify_password(req.password, CONFIG["password_hash"]):
+        recent.append(now)
+        _login_failures[client_ip] = recent
+        left = max(0, MAX_LOGIN_FAILS - len(recent))
+        if left > 0:
+            raise HTTPException(status_code=401, detail=f"密码错误，还可尝试 {left} 次")
+        raise HTTPException(
+            status_code=429,
+            detail=f"密码错误次数过多，已暂时锁定 {max(1, LOGIN_WINDOW_SECONDS // 60)} 分钟，请稍后再试",
+        )
+
+    _login_failures.pop(client_ip, None)
+    ua = request.headers.get("user-agent", "")
+    token = _make_token(CONFIG["secret_key"], client_ip=client_ip, ua=ua)
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+    )
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+async def api_logout(response: Response, pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    sid = _extract_sid(pcfileweb_session)
+    if sid:
+        _sessions.pop(sid, None)
+        _revoked_sids.add(sid)
+        _save_sessions(force=True)
+    response.delete_cookie(COOKIE_NAME)
+    return {"ok": True}
+
+
+@app.post("/api/change-password")
+async def api_change_password(
+    req: ChangePwdReq,
+    request: Request,
+    response: Response,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if not _verify_password(req.old_password, CONFIG["password_hash"]):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+    if len(req.new_password.strip()) < 4:
+        raise HTTPException(status_code=400, detail="新密码至少 4 位")
+
+    CONFIG["password_hash"] = _hash_password(req.new_password.strip())
+    CONFIG["secret_key"] = secrets.token_hex(32)
+    _save_config()
+
+    _sessions.clear()
+    _revoked_sids.clear()
+    asyncio.create_task(_push_standby_config_to_cloud())
+
+    hint_file = BASE_DIR / "initial_password.txt"
+    if hint_file.exists():
+        try:
+            hint_file.unlink()
+        except OSError:
+            pass
+
+    client_ip = request.client.host if request.client else "unknown"
+    ua = request.headers.get("user-agent", "")
+    token = _make_token(CONFIG["secret_key"], client_ip=client_ip, ua=ua)
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+    )
+    return {
+        "ok": True,
+        "cloud_sync_hint": True,
+        "astrbot_url": CLOUD_ASTRBOT_WEBUI_URL,
+    }
+
+
+@app.get("/api/home")
+async def api_home(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    shortcuts = _get_unified_shortcuts()
+    cloud_drive = await _get_cloud_drive_info()
+    return {
+        "quick_dirs": shortcuts,
+        "favorites": shortcuts,
+        "drives": _get_drives(),
+        "cloud_drive": cloud_drive,
+        "upload_dir": CONFIG.get("upload_dir", str(UPLOAD_DIR)),
+        "activity_count": len(_activity_log),
+        "activity_ids": [str(x.get("id") or "") for x in _activity_log if x.get("id")],
+        "activity_timestamps": [int(x.get("ts") or 0) for x in _activity_log],
+    }
+
+
+@app.post("/api/favorites/toggle")
+async def api_favorites_toggle(
+    req: FavoriteToggleReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(req.path):
+        rel = _cloud_rel(req.path)
+        real_str = _cloud_uri(rel)
+        default_label = rel.split("/")[-1] if rel else "云端空间"
+    else:
+        real = _resolve_existing_path(req.path)
+        if not real.is_dir():
+            raise HTTPException(status_code=400, detail="只能收藏文件夹")
+        real_str = str(real)
+        default_label = real.name or real_str
+    real_norm = os.path.normcase(real_str)
+    shortcuts = _get_unified_shortcuts()
+    existed = any(os.path.normcase(f["path"]) == real_norm for f in shortcuts)
+    if existed:
+        shortcuts = [f for f in shortcuts if os.path.normcase(f["path"]) != real_norm]
+        favorited = False
+    else:
+        label = req.name.strip() or default_label
+        shortcuts.insert(0, {"name": label, "path": real_str})
+        shortcuts = shortcuts[:16]
+        favorited = True
+    CONFIG["quick_dirs"] = shortcuts
+    CONFIG["favorites"] = []
+    _save_config()
+    return {"ok": True, "favorited": favorited, "favorites": shortcuts, "quick_dirs": shortcuts}
+
+
+@app.post("/api/shortcuts/update")
+async def api_shortcuts_update(
+    req: ShortcutUpdateReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    action = (req.action or "").strip().lower()
+    shortcuts = _get_unified_shortcuts()
+
+    if action == "reset":
+        shortcuts = [dict(d) for d in DEFAULT_QUICK_DIRS if Path(d["path"]).exists()]
+    elif action == "add":
+        real = _resolve_existing_path(req.path)
+        if not real.is_dir():
+            raise HTTPException(status_code=400, detail="只能添加文件夹到快捷入口")
+        real_str = str(real)
+        real_norm = os.path.normcase(real_str)
+        shortcuts = [f for f in shortcuts if os.path.normcase(f["path"]) != real_norm]
+        label = req.name.strip() or real.name or real_str
+        shortcuts.insert(0, {"name": label, "path": real_str})
+        shortcuts = shortcuts[:16]
+    else:
+        target_norm = os.path.normcase((req.path or "").strip())
+        idx = next((i for i, f in enumerate(shortcuts) if os.path.normcase(f["path"]) == target_norm), -1)
+        if idx < 0:
+            raise HTTPException(status_code=404, detail="快捷入口中未找到该目录")
+        if action == "remove":
+            shortcuts.pop(idx)
+        elif action == "move_up" and idx > 0:
+            shortcuts[idx - 1], shortcuts[idx] = shortcuts[idx], shortcuts[idx - 1]
+        elif action == "move_down" and idx < len(shortcuts) - 1:
+            shortcuts[idx + 1], shortcuts[idx] = shortcuts[idx], shortcuts[idx + 1]
+        elif action == "pin_top" and idx > 0:
+            item = shortcuts.pop(idx)
+            shortcuts.insert(0, item)
+        elif action not in ("move_up", "move_down", "pin_top"):
+            raise HTTPException(status_code=400, detail=f"不支持的操作: {action}")
+
+    CONFIG["quick_dirs"] = shortcuts
+    CONFIG["favorites"] = []
+    _save_config()
+    return {"ok": True, "quick_dirs": shortcuts, "favorites": shortcuts}
+
+
+@app.get("/api/pc-status")
+async def api_pc_status(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    now = time.time()
+    if _status_cache["data"] is not None and now - _status_cache["ts"] < 2.5:
+        return _status_cache["data"]
+
+    res: dict[str, Any] = {"ok": True, "time": datetime.now().strftime("%H:%M")}
+    if psutil is not None:
+        try:
+            res["cpu"] = round(psutil.cpu_percent(interval=None), 1)
+            mem = psutil.virtual_memory()
+            res["mem_percent"] = round(mem.percent, 1)
+            res["mem_avail_gb"] = round(mem.available / (1024**3), 1)
+            res["mem_total_gb"] = round(mem.total / (1024**3), 1)
+            res["uptime_seconds"] = max(0, int(now - psutil.boot_time()))
+            batt = psutil.sensors_battery()
+            if batt is not None:
+                res["battery_percent"] = int(round(batt.percent))
+                res["power_plugged"] = bool(batt.power_plugged)
+            nio = psutil.net_io_counters()
+            if nio is not None:
+                mono = time.monotonic()
+                if _net_prev and mono > _net_prev["ts"]:
+                    dt = mono - _net_prev["ts"]
+                    down_kbps = max(0.0, (nio.bytes_recv - _net_prev["recv"]) / dt / 1024.0)
+                    up_kbps = max(0.0, (nio.bytes_sent - _net_prev["sent"]) / dt / 1024.0)
+                    res["net_down_kbps"] = round(down_kbps, 1)
+                    res["net_up_kbps"] = round(up_kbps, 1)
+                else:
+                    res["net_down_kbps"] = 0.0
+                    res["net_up_kbps"] = 0.0
+                _net_prev["ts"] = mono
+                _net_prev["recv"] = nio.bytes_recv
+                _net_prev["sent"] = nio.bytes_sent
+        except Exception:
+            pass
+    _status_cache["ts"] = now
+    _status_cache["data"] = res
+    return res
+
+
+@app.get("/api/global-search")
+async def api_global_search(
+    q: str = Query(...),
+    scope: str = Query("quick"),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="搜索关键词不能为空")
+    if _is_cloud_path(scope):
+        return await _cloud_json("GET", "/api/search", params={"path": _cloud_rel(scope), "q": q.strip()}, timeout=20)
+    return await asyncio.to_thread(_global_search_sync, q, scope)
+
+
+@app.get("/api/large-files")
+async def api_large_files(
+    path: str = Query(...),
+    min_mb: int = Query(50, ge=5, le=2048),
+    limit: int = Query(30, ge=5, le=60),
+    refresh: int = Query(0),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    real = _resolve_existing_path(path)
+    if not real.is_dir():
+        raise HTTPException(status_code=400, detail="扫描目标必须是文件夹或磁盘根目录")
+    cache_key = f"{os.path.normcase(str(real))}|{min_mb}|{limit}"
+    now = time.time()
+    cached = _large_scan_cache.get(cache_key)
+    if not refresh and cached and now - cached["ts"] < 60:
+        return {**cached["data"], "cached": True}
+
+    data = await asyncio.to_thread(_scan_large_files_sync, real, min_mb, limit)
+    _large_scan_cache[cache_key] = {"ts": now, "data": data}
+    _record_activity(
+        "scan",
+        f"扫描 {str(real).rstrip(os.sep)} 大文件",
+        f"检出 {len(data['items'])} 个大文件（耗时 {data['elapsed_ms']}ms）",
+        path=str(real),
+        size=data["total_items_size"],
+        extra={
+            "scanned_files": data["scanned_files"],
+            "elapsed_ms": data["elapsed_ms"],
+            "min_mb": data["min_mb"],
+            "truncated": data["truncated"],
+            "top_folders": data["top_folders"][:5],
+            "files": [{"name": x["name"], "path": x["path"], "parent": x["parent"], "size": x["size"]} for x in data["items"][:10]],
+        },
+    )
+    return {**data, "cached": False}
+
+
+@app.get("/api/activity")
+async def api_activity(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    return {"items": _activity_log, "total": len(_activity_log)}
+
+
+@app.post("/api/activity/clear")
+async def api_activity_clear(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    _activity_log.clear()
+    try:
+        ACTIVITY_LOG_PATH.write_text("[]", encoding="utf-8")
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+@app.get("/api/list")
+async def api_list(
+    path: str = Query(...),
+    sort: str = Query("name"),
+    order: str = Query("asc"),
+    show_hidden: bool = Query(False),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        return await _cloud_json(
+            "GET",
+            "/api/list",
+            params={"path": _cloud_rel(path), "sort": sort, "order": order, "show_hidden": "true" if show_hidden else "false"},
+        )
+    real = _resolve_existing_path(path)
+    return await asyncio.to_thread(_list_directory_sync, real, sort, order, show_hidden)
+
+
+@app.get("/api/search")
+async def api_search(
+    path: str = Query(...),
+    q: str = Query(...),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        return await _cloud_json("GET", "/api/search", params={"path": _cloud_rel(path), "q": q.strip()}, timeout=20)
+    real = _resolve_existing_path(path)
+    if not real.is_dir():
+        raise HTTPException(status_code=400, detail="搜索起点必须是文件夹")
+    items = await asyncio.to_thread(_search_directory_sync, real, q)
+    return {"path": str(real), "query": q, "items": items, "total": len(items)}
+
+
+@app.get("/api/thumb")
+async def api_thumb(
+    path: str = Query(...),
+    w: int = Query(240, ge=80, le=1600),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> FileResponse:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        rel = _cloud_rel(path)
+        ext = Path(rel).suffix.lower()
+        if ext not in THUMBNAILABLE_EXTS:
+            raise HTTPException(status_code=400, detail="不支持生成缩略图")
+        base, tok = _cloud_fs_info()
+        async with _thumb_semaphore:
+            try:
+                sess = await _get_http_session()
+                async with sess.get(
+                    f"{base}/api/raw",
+                    params={"path": rel},
+                    headers={"X-Cloud-Token": tok} if tok else {},
+                    timeout=aiohttp.ClientTimeout(total=20),
+                ) as resp:
+                    if resp.status >= 400:
+                        raise HTTPException(status_code=resp.status, detail="拉取云端图片失败")
+                    raw_bytes = await resp.read()
+                thumb_path = await asyncio.to_thread(_build_cloud_thumb_sync, raw_bytes, f"{rel}|{len(raw_bytes)}", w)
+            except HTTPException:
+                raise
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"生成云端缩略图失败: {e}")
+        return FileResponse(path=str(thumb_path), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    real = _resolve_existing_path(path)
+    if not real.is_file():
+        raise HTTPException(status_code=400, detail="目标不是文件")
+    ext = real.suffix.lower()
+    if ext == ".svg":
+        return FileResponse(path=str(real), media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400, immutable"})
+    if ext in VIDEO_EXTS:
+        async with _thumb_semaphore:
+            try:
+                thumb_path = await asyncio.to_thread(_build_video_thumbnail_sync, real, w)
+            except Exception as e:
+                raise HTTPException(status_code=404, detail=f"无法生成视频封面: {e}")
+        return FileResponse(
+            path=str(thumb_path),
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=86400, immutable"},
+        )
+    if ext not in THUMBNAILABLE_EXTS:
+        raise HTTPException(status_code=400, detail="不支持生成缩略图")
+
+    async with _thumb_semaphore:
+        try:
+            thumb_path = await asyncio.to_thread(_build_thumbnail_sync, real, w)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"生成缩略图失败: {e}")
+    return FileResponse(
+        path=str(thumb_path),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=86400, immutable"},
+    )
+
+
+@app.get("/api/image-meta")
+async def api_image_meta(
+    path: str = Query(...),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        rel = _cloud_rel(path)
+        fname = rel.split("/")[-1]
+        base_meta: dict[str, Any] = {"name": fname, "width": 0, "height": 0, "format": Path(rel).suffix.lstrip(".").upper() or "IMG"}
+        try:
+            base, tok = _cloud_fs_info()
+            headers = {"Range": "bytes=0-262143"}
+            if tok:
+                headers["X-Cloud-Token"] = tok
+            sess = await _get_http_session()
+            async with sess.get(
+                f"{base}/api/raw",
+                params={"path": rel},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=8),
+            ) as resp:
+                if resp.status in (200, 206):
+                    raw_head = await resp.read()
+                    cr = resp.headers.get("Content-Range") or ""
+                    if "/" in cr:
+                        try:
+                            base_meta["size"] = int(cr.rsplit("/", 1)[1])
+                        except Exception:
+                            pass
+                    elif resp.headers.get("Content-Length"):
+                        base_meta["size"] = int(resp.headers["Content-Length"])
+
+                    def _parse_head(b: bytes) -> dict[str, Any]:
+                        with Image.open(io.BytesIO(b)) as im:
+                            d = {"width": im.size[0], "height": im.size[1]}
+                            if im.format:
+                                d["format"] = im.format
+                            d.update(_extract_exif_meta(im))
+                            return d
+
+                    base_meta.update(await asyncio.to_thread(_parse_head, raw_head))
+        except Exception:
+            pass
+        return base_meta
+    real = _resolve_existing_path(path)
+    if not real.is_file():
+        raise HTTPException(status_code=400, detail="目标不是文件")
+    try:
+        return await asyncio.to_thread(_get_image_meta_sync, real)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"读取图片信息失败: {e}")
+
+
+@app.get("/api/preview-text")
+async def api_preview_text(
+    path: str = Query(...),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        return await _cloud_json("GET", "/api/preview-text", params={"path": _cloud_rel(path)})
+    real = _resolve_existing_path(path)
+    if not real.is_file():
+        raise HTTPException(status_code=400, detail="目标不是文件")
+
+    ext = real.suffix.lower()
+    if ext == ".docx":
+        try:
+            text = await asyncio.to_thread(_extract_docx_text, real, 30000)
+            return {"name": real.name, "content": text or "（此 DOCX 未提取到纯文本内容，可点击下载查看原文件）"}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"解析 DOCX 失败: {e}")
+
+    if ext not in TEXT_EXTS:
+        raise HTTPException(status_code=400, detail="不支持文本预览的文件类型")
+
+    max_bytes = 512 * 1024
+    raw = real.read_bytes()[:max_bytes]
+    truncated = real.stat().st_size > max_bytes
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("gbk", errors="replace")
+    if truncated:
+        text += "\n\n...（文件超过 512KB，仅展示前 512KB，完整内容请点击下载）"
+    return {"name": real.name, "content": text}
+
+
+class DlTicketBody(BaseModel):
+    path: str = ""
+    zip_token: str = ""
+    inline: bool = False
+
+
+def _cleanup_dl_tickets() -> None:
+    now = time.time()
+    expired = [k for k, v in _dl_tickets.items() if now > v.get("expires", 0)]
+    for k in expired:
+        _dl_tickets.pop(k, None)
+
+
+def _verify_dl_ticket(ticket: str | None, scope: str) -> bool:
+    if not ticket:
+        return False
+    _cleanup_dl_tickets()
+    info = _dl_tickets.get(ticket)
+    if not info or time.time() > info.get("expires", 0):
+        return False
+    return info.get("scope") == scope
+
+
+@app.post("/api/dl-ticket")
+async def api_dl_ticket(
+    body: DlTicketBody,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    _cleanup_dl_tickets()
+    tok = secrets.token_urlsafe(18)
+    ttl = 600
+    if body.zip_token:
+        z = body.zip_token.strip()
+        zinfo = _zip_tokens.get(z)
+        if not zinfo:
+            raise HTTPException(status_code=404, detail="打包链接已过期")
+        raw_url = f"/api/download-zip/{urllib.parse.quote(z)}?dt={tok}"
+        zpath = Path(zinfo["path"])
+        fsize = zpath.stat().st_size if zpath.exists() else 0
+        _dl_tickets[tok] = {
+            "scope": f"zip:{z}",
+            "filename": zinfo.get("filename") or "打包下载.zip",
+            "size": fsize,
+            "raw_url": raw_url,
+            "inline_url": "",
+            "is_image": False,
+            "expires": time.time() + ttl,
+        }
+        return {"ok": True, "url": f"/dl/{tok}", "raw_url": raw_url, "token": tok}
+    p = (body.path or "").strip()
+    if not p:
+        raise HTTPException(status_code=400, detail="缺少文件路径")
+    fsize = 0
+    if _is_cloud_path(p):
+        fname = _cloud_rel(p).split("/")[-1] or "file"
+    else:
+        real = _resolve_existing_path(p)
+        if not real.is_file():
+            raise HTTPException(status_code=400, detail="目标不是文件")
+        fname = real.name
+        fsize = real.stat().st_size
+    ext = Path(fname).suffix.lower()
+    is_image = ext in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".svg"}
+    raw_url = f"/api/raw?path={urllib.parse.quote(p)}&download=1&dt={tok}"
+    inline_url = f"/api/raw?path={urllib.parse.quote(p)}&download=0&dt={tok}"
+    _dl_tickets[tok] = {
+        "scope": f"raw:{p}",
+        "filename": fname,
+        "size": fsize,
+        "raw_url": raw_url,
+        "inline_url": inline_url,
+        "is_image": is_image,
+        "expires": time.time() + ttl,
+    }
+    return {
+        "ok": True,
+        "url": f"/dl/{tok}",
+        "raw_url": inline_url if body.inline else raw_url,
+        "token": tok,
+    }
+
+
+def _fmt_bytes_py(num: int) -> str:
+    n = float(num or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024.0 or unit == "TB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024.0
+    return f"{num} B"
+
+
+@app.get("/dl/{token}", response_class=HTMLResponse)
+async def api_dl_landing(token: str, go: int = Query(0)) -> HTMLResponse:
+    import html as _html
+
+    _cleanup_dl_tickets()
+    info = _dl_tickets.get(token)
+    if not info or time.time() > info.get("expires", 0):
+        return HTMLResponse(
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+            "<title>链接已过期</title>"
+            "<style>body{font-family:-apple-system,sans-serif;display:flex;align-items:center;"
+            "justify-content:center;min-height:100vh;margin:0;background:#f2f3f7;color:#111;padding:20px;}"
+            ".card{background:#fff;padding:24px;border-radius:16px;max-width:360px;width:100%;text-align:center;"
+            "box-shadow:0 4px 20px rgba(0,0,0,.08);}</style></head><body><div class='card'>"
+            "<div style='font-size:38px;margin-bottom:8px;'>⌛</div>"
+            "<h3 style='margin:0 0 8px;'>下载链接已过期</h3>"
+            "<p style='font-size:13px;color:#666;margin:0;'>请返回「PC Mobile Drive」重新点击下载即可（链接有效期 10 分钟）。</p>"
+            "</div></body></html>",
+            status_code=410,
+        )
+
+    fname = _html.escape(info.get("filename") or "文件")
+    size_txt = _fmt_bytes_py(int(info.get("size") or 0)) if info.get("size") else "云端文件"
+    raw_url = info["raw_url"]
+    inline_url = info.get("inline_url") or raw_url
+    is_image = bool(info.get("is_image"))
+    ext = Path(info.get("filename") or "").suffix.lower()
+    ico = "🖼️" if is_image else ("🎬" if ext in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"} else ("📦" if ext == ".zip" else "📄"))
+    img_block = (
+        f"<div style='margin:14px 0;text-align:center;'>"
+        f"<img src='{_html.escape(inline_url)}' alt='{fname}' "
+        f"style='max-width:100%;max-height:52vh;border-radius:12px;object-fit:contain;background:#00000010;-webkit-touch-callout:default;' />"
+        f"<div style='font-size:12px;color:#007aff;font-weight:600;margin-top:6px;'>👆 长按上方原图 → 点「存储到“照片”」</div>"
+        f"</div>"
+        if is_image
+        else ""
+    )
+    page_html = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>下载 {fname}</title>
+  <style>
+    :root {{ color-scheme: light dark; --bg:#f2f3f7; --card:#fff; --text:#111; --sub:#666; --accent:#007aff; --soft:rgba(0,122,255,.12); }}
+    @media (prefers-color-scheme: dark) {{ :root {{ --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --sub:#98989f; --accent:#0a84ff; --soft:rgba(10,132,255,.22); }} }}
+    * {{ box-sizing:border-box; }}
+    body {{ margin:0; min-height:100dvh; display:flex; align-items:center; justify-content:center; padding:20px; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }}
+    .card {{ width:100%; max-width:400px; background:var(--card); border-radius:20px; padding:22px 18px; box-shadow:0 8px 28px rgba(0,0,0,.1); }}
+    .head {{ display:flex; align-items:center; gap:12px; margin-bottom:14px; }}
+    .ico {{ font-size:34px; flex-shrink:0; }}
+    .name {{ font-size:16px; font-weight:700; word-break:break-all; line-height:1.35; }}
+    .meta {{ font-size:12.5px; color:var(--sub); margin-top:3px; }}
+    .btn {{ display:block; width:100%; padding:13px 14px; border-radius:13px; text-align:center; text-decoration:none; font-size:15px; font-weight:700; border:none; cursor:pointer; margin-top:10px; }}
+    .btn.primary {{ background:var(--accent); color:#fff; }}
+    .btn.soft {{ background:var(--soft); color:var(--accent); }}
+    .tip {{ margin-top:14px; padding:11px 12px; border-radius:12px; background:var(--soft); font-size:12.5px; line-height:1.6; }}
+    .hidden {{ display:none !important; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+      <button id="backBtn" type="button" style="border:none;background:var(--soft);color:var(--accent);padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700;cursor:pointer;">← 返回网盘</button>
+      <span style="font-size:12px;color:var(--sub);">PC Mobile Drive · 下载</span>
+    </div>
+    <div class="head">
+      <div class="ico">{ico}</div>
+      <div style="min-width:0;flex:1;">
+        <div class="name">{fname}</div>
+        <div class="meta">{size_txt} · 10 分钟内免登录有效</div>
+      </div>
+    </div>
+    {img_block}
+    <a id="openRealSafariBtn" class="btn primary hidden" href="#">🧭 用 Safari 打开并下载（推荐）</a>
+    <a id="directDlBtn" class="btn primary" href="{_html.escape(raw_url)}">⬇️ 立即下载文件</a>
+    <button id="copyBtn" class="btn soft" type="button">📋 复制下载直链</button>
+    <div class="tip">
+      <strong>💡 苹果手机下载提示：</strong><br/>
+      • 请直接点上方蓝色<strong>「🧭 用 Safari 打开并下载」</strong>，会自动跳到 Safari 浏览器并弹出下载。<br/>
+      • 下载完成后文件在 iPhone 自带的 <strong>「文件」App → 下载项</strong> 中（视频在「文件」里点分享 → <strong>存储视频</strong> 即可进相册）。
+    </div>
+  </div>
+  <script>
+    (function() {{
+      document.getElementById("backBtn").addEventListener("click", function() {{
+        if (window.history.length > 1) window.history.back();
+        else window.location.href = "/";
+      }});
+      var rawUrl = {json.dumps(raw_url)};
+      var autoGo = {1 if (go == 1 and not is_image) else 0};
+      var isHttps = location.protocol === "https:";
+      var openBtn = document.getElementById("openRealSafariBtn");
+      var dlBtn = document.getElementById("directDlBtn");
+      if (isHttps && !autoGo) {{
+        openBtn.href = "x-safari-https://" + location.host + location.pathname + "?go=1";
+        openBtn.classList.remove("hidden");
+        dlBtn.className = "btn soft";
+      }}
+      if (autoGo) {{
+        setTimeout(function() {{ window.location.href = rawUrl; }}, 260);
+      }}
+      document.getElementById("copyBtn").addEventListener("click", function() {{
+        var full = location.origin + rawUrl;
+        if (navigator.clipboard && navigator.clipboard.writeText) {{
+          navigator.clipboard.writeText(full).then(function() {{
+            document.getElementById("copyBtn").textContent = "✅ 已复制，可粘贴到 Safari 下载";
+          }}).catch(function() {{ prompt("长按复制下载链接：", full); }});
+        }} else {{
+          prompt("长按复制下载链接：", full);
+        }}
+      }});
+    }})();
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(page_html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/raw")
+async def api_raw(
+    request: Request,
+    path: str = Query(...),
+    download: int = Query(0),
+    dt: str | None = Query(default=None),
+    pcfileweb_session: str | None = Cookie(default=None),
+):
+    if not _verify_dl_ticket(dt, f"raw:{path}"):
+        _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        rel = _cloud_rel(path)
+        fname = rel.split("/")[-1] or "file"
+        base, tok = _cloud_fs_info()
+        up_headers = {"X-Cloud-Token": tok} if tok else {}
+        if request.headers.get("range"):
+            up_headers["Range"] = request.headers["range"]
+        sess = await _get_http_session()
+        try:
+            resp = await sess.get(
+                f"{base}/api/raw",
+                params={"path": rel},
+                headers=up_headers,
+                timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=120),
+            )
+        except Exception:
+            raise HTTPException(status_code=503, detail="连接云端空间下载文件失败")
+        if resp.status >= 400:
+            txt = await resp.text()
+            resp.release()
+            raise HTTPException(status_code=resp.status, detail=txt[:200] or "云端文件读取失败")
+
+        media_type = resp.headers.get("Content-Type") or mimetypes.guess_type(fname)[0] or "application/octet-stream"
+        out_headers = {
+            "Content-Disposition": _content_disposition(fname, as_attachment=bool(download)),
+            "Cache-Control": "private, max-age=60",
+            "Accept-Ranges": "bytes",
+        }
+        if resp.headers.get("Content-Length"):
+            out_headers["Content-Length"] = resp.headers["Content-Length"]
+        if resp.headers.get("Content-Range"):
+            out_headers["Content-Range"] = resp.headers["Content-Range"]
+
+        rng = (request.headers.get("range") or "").strip().lower()
+        if download and (not rng or rng.startswith("bytes=0-")):
+            parent_rel = "/".join(rel.split("/")[:-1])
+            parent_uri = f"cloud://{parent_rel}" if parent_rel else "cloud://"
+            try:
+                fsize = int(resp.headers.get("Content-Length") or 0)
+            except Exception:
+                fsize = 0
+            _record_activity(
+                "download",
+                f"下载云端文件：{fname}",
+                detail=parent_uri,
+                path=parent_uri,
+                size=fsize,
+                extra={"file_path": path},
+            )
+
+        async def _stream_cloud():
+            try:
+                async for chunk in resp.content.iter_chunked(256 * 1024):
+                    yield chunk
+            finally:
+                resp.release()
+
+        return StreamingResponse(_stream_cloud(), status_code=resp.status, media_type=media_type, headers=out_headers)
+
+    real = _resolve_existing_path(path)
+    if not real.is_file():
+        raise HTTPException(status_code=400, detail="目标不是文件")
+
+    media_type, _ = mimetypes.guess_type(str(real))
+    if not media_type:
+        media_type = "application/octet-stream"
+
+    headers = {
+        "Content-Disposition": _content_disposition(real.name, as_attachment=bool(download)),
+        "Cache-Control": "private, max-age=60",
+    }
+    rng = (request.headers.get("range") or "").strip().lower()
+    if download and (not rng or rng.startswith("bytes=0-")):
+        try:
+            fsize = real.stat().st_size
+        except Exception:
+            fsize = 0
+        _record_activity(
+            "download",
+            f"下载文件：{real.name}",
+            detail=str(real.parent),
+            path=str(real.parent),
+            size=fsize,
+            extra={"file_path": str(real)},
+        )
+    return FileResponse(path=str(real), media_type=media_type, headers=headers)
+
+
+@app.get("/api/llbot-fetch/{token}")
+async def api_llbot_fetch(token: str, request: Request) -> FileResponse:
+    client_ip = request.client.host if request.client else ""
+    if not _is_tailscale_or_local_ip(client_ip):
+        raise HTTPException(status_code=403, detail="仅允许 Tailscale 内网或本机访问")
+    _cleanup_llbot_fetch_tokens()
+    info = _llbot_fetch_tokens.get(token)
+    if not info or time.time() > info["expires"]:
+        raise HTTPException(status_code=404, detail="一次性文件链接已失效")
+    real = Path(info["path"])
+    if not real.is_file():
+        raise HTTPException(status_code=404, detail="目标文件不存在")
+    media_type, _ = mimetypes.guess_type(str(real))
+    if not media_type:
+        media_type = "application/octet-stream"
+    headers = {
+        "Content-Disposition": _content_disposition(real.name, as_attachment=True),
+        "Cache-Control": "no-store",
+    }
+    return FileResponse(path=str(real), media_type=media_type, headers=headers)
+
+
+@app.post("/api/send-to-qq")
+async def api_send_to_qq(
+    req: SendQQReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    target_qq = int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID))
+    if _is_cloud_path(req.path):
+        fname, parent_uri = await _send_cloud_file_via_llbot(req.path, target_qq)
+        _record_activity(
+            "qq",
+            f"云端秒发 QQ：{fname}",
+            f"QQ {target_qq}",
+            path=parent_uri,
+            size=0,
+            extra={"target_qq": target_qq, "file_path": req.path, "files": [{"name": fname, "path": req.path, "parent": parent_uri, "size": 0}]},
+        )
+        return {"ok": True, "name": fname, "size": 0, "target_qq": target_qq}
+
+    real = _resolve_existing_path(req.path)
+    if not real.is_file():
+        raise HTTPException(status_code=400, detail="只能发送文件，不能发送文件夹")
+
+    size = real.stat().st_size
+    if size == 0:
+        raise HTTPException(status_code=400, detail="空文件（0B）无法通过 QQ 发送")
+    max_mb = int(CONFIG.get("qq_max_file_mb", QQ_MAX_FILE_MB))
+    if size > max_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文件超过 QQ 推送上限（{max_mb}MB），建议改用「下载」按钮",
+        )
+
+    target_qq = int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID))
+    await _send_file_via_llbot(real, target_qq)
+    _record_activity(
+        "qq",
+        f"发送到 QQ：{real.name}",
+        f"QQ {target_qq}",
+        path=str(real.parent),
+        size=size,
+        extra={
+            "target_qq": target_qq,
+            "file_path": str(real),
+            "files": [{"name": real.name, "path": str(real), "parent": str(real.parent), "size": size}],
+        },
+    )
+    return {"ok": True, "name": real.name, "size": size, "target_qq": target_qq}
+
+
+@app.post("/api/batch-send-qq")
+async def api_batch_send_qq(
+    req: BatchPathsReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if not req.paths:
+        raise HTTPException(status_code=400, detail="未选择任何文件")
+    if len(req.paths) > MAX_BATCH_QQ_FILES:
+        raise HTTPException(status_code=400, detail=f"单次批量发 QQ 最多支持 {MAX_BATCH_QQ_FILES} 个文件（更多请用打包下载）")
+
+    max_mb = int(CONFIG.get("qq_max_file_mb", QQ_MAX_FILE_MB))
+    max_bytes = max_mb * 1024 * 1024
+    target_qq = int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID))
+
+    sent: list[str] = []
+    sent_items: list[dict[str, Any]] = []
+    total_sent_size = 0
+    failed: list[str] = []
+    for raw_p in req.paths:
+        try:
+            if _is_cloud_path(raw_p):
+                fname, parent_uri = await _send_cloud_file_via_llbot(raw_p, target_qq)
+                sent.append(fname)
+                sent_items.append({"name": fname, "path": raw_p, "parent": parent_uri, "size": 0})
+                await asyncio.sleep(0.35)
+                continue
+            real = _resolve_existing_path(raw_p)
+            if not real.is_file():
+                failed.append(f"{Path(raw_p).name}（不是文件）")
+                continue
+            size = real.stat().st_size
+            if size == 0 or size > max_bytes:
+                failed.append(f"{real.name}（大小不符限制）")
+                continue
+            await _send_file_via_llbot(real, target_qq)
+            sent.append(real.name)
+            total_sent_size += size
+            sent_items.append({"name": real.name, "path": str(real), "parent": str(real.parent), "size": size})
+            await asyncio.sleep(0.35)
+        except Exception as e:
+            detail = e.detail if isinstance(e, HTTPException) else str(e)
+            failed.append(f"{Path(raw_p).name}（{detail}）")
+
+    if sent:
+        _record_activity(
+            "qq",
+            f"批量发 QQ（{len(sent)} 个文件）",
+            "、".join(sent[:3]) + (" 等" if len(sent) > 3 else ""),
+            path=str(Path(req.paths[0]).parent) if req.paths else "",
+            size=total_sent_size,
+            status="warn" if failed else "ok",
+            extra={"target_qq": target_qq, "files": sent_items, "failed": failed},
+        )
+    return {"ok": True, "sent": sent, "failed": failed, "target_qq": target_qq}
+
+
+@app.post("/api/prepare-zip")
+async def api_prepare_zip(
+    req: BatchPathsReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    _cleanup_expired_zips()
+
+    if not req.paths:
+        raise HTTPException(status_code=400, detail="未选择任何文件")
+    if len(req.paths) > MAX_ZIP_FILES:
+        raise HTTPException(status_code=400, detail=f"单次最多打包 {MAX_ZIP_FILES} 个文件")
+
+    valid_files: list[Path] = []
+    total_size = 0
+    for raw_p in req.paths:
+        real = _resolve_existing_path(raw_p)
+        if real.is_file():
+            sz = real.stat().st_size
+            total_size += sz
+            if total_size > MAX_ZIP_TOTAL_BYTES:
+                raise HTTPException(status_code=400, detail="所选文件总大小超过 1.5GB 打包上限，请分批打包")
+            valid_files.append(real)
+
+    if not valid_files:
+        raise HTTPException(status_code=400, detail="所选项目中没有可打包的文件")
+
+    token = secrets.token_urlsafe(16)
+    ts = datetime.now().strftime("%m%d_%H%M%S")
+    fname = f"电脑文件打包_{len(valid_files)}项_{ts}.zip"
+    out_zip = ZIP_TMP_DIR / f"{token}.zip"
+    zip_size = await asyncio.to_thread(_build_zip_sync, valid_files, out_zip)
+    _zip_tokens[token] = {
+        "path": str(out_zip),
+        "filename": fname,
+        "expires": time.time() + 900,
+    }
+    _record_activity(
+        "zip",
+        f"打包下载（{len(valid_files)} 项）",
+        fname,
+        path=str(valid_files[0].parent),
+        size=zip_size,
+        extra={
+            "zip_name": fname,
+            "count": len(valid_files),
+            "files": [{"name": fp.name, "path": str(fp), "parent": str(fp.parent), "size": fp.stat().st_size} for fp in valid_files[:20]],
+        },
+    )
+    return {"token": token, "filename": fname, "count": len(valid_files), "size": zip_size}
+
+
+@app.get("/api/download-zip/{token}")
+async def api_download_zip(
+    token: str,
+    dt: str | None = Query(default=None),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> FileResponse:
+    if not _verify_dl_ticket(dt, f"zip:{token}"):
+        _require_auth(pcfileweb_session)
+    info = _zip_tokens.get(token)
+    if not info or time.time() > info["expires"]:
+        raise HTTPException(status_code=404, detail="打包下载链接已过期，请重新打包")
+    zip_path = Path(info["path"])
+    if not zip_path.exists():
+        raise HTTPException(status_code=404, detail="打包文件不存在")
+    headers = {
+        "Content-Disposition": _content_disposition(info["filename"], as_attachment=True),
+        "Cache-Control": "no-store",
+    }
+    return FileResponse(path=str(zip_path), media_type="application/zip", headers=headers)
+
+
+BLOCKED_UPLOAD_ROOTS = {
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
+}
+
+
+def _resolve_upload_target(raw_dir: str) -> Path:
+    p_str = (raw_dir or "").strip()
+    if not p_str:
+        default_dir = Path(CONFIG.get("upload_dir", str(UPLOAD_DIR)))
+        default_dir.mkdir(parents=True, exist_ok=True)
+        return default_dir
+
+    real = _resolve_existing_path(p_str)
+    if not real.is_dir():
+        raise HTTPException(status_code=400, detail="上传目标必须是已存在的文件夹")
+
+    parts = [pt.lower() for pt in real.parts]
+    drive = parts[0] if parts else ""
+    if drive.startswith("c:") and len(parts) == 1:
+        raise HTTPException(status_code=403, detail="为保护系统安全，禁止直接上传到 C 盘根目录")
+    if len(parts) >= 2 and parts[1] in BLOCKED_UPLOAD_ROOTS:
+        raise HTTPException(status_code=403, detail="为保护系统安全，禁止上传到系统受保护目录")
+    if any(pt in {"$recycle.bin", "system volume information"} for pt in parts):
+        raise HTTPException(status_code=403, detail="禁止上传到系统回收站或保护目录")
+    return real
+
+
+@app.post("/api/mkdir")
+async def api_mkdir(
+    req: MkdirReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(req.parent_dir):
+        return await _cloud_json("POST", "/api/mkdir", json_body={"parent_dir": _cloud_rel(req.parent_dir), "name": (req.name or "").strip()})
+    parent = _resolve_upload_target(req.parent_dir)
+    name = (req.name or "").strip()
+    if not name or name in (".", "..") or len(name) > 80:
+        raise HTTPException(status_code=400, detail="请输入有效的文件夹名称（1~80 字）")
+    if any(ch in '\\/:*?"<>|' for ch in name) or name.endswith("."):
+        raise HTTPException(status_code=400, detail='文件夹名不能包含 \\ / : * ? " < > | 或以小数点结尾')
+
+    target = parent / name
+    if target.exists():
+        if target.is_dir():
+            return {"ok": True, "path": str(target), "name": target.name, "existed": True}
+        raise HTTPException(status_code=400, detail="该位置已存在同名文件，请换个名称")
+    try:
+        target.mkdir(parents=False, exist_ok=False)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail=f"无权在此目录新建文件夹：{parent}")
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"新建文件夹失败：{e}")
+    return {"ok": True, "path": str(target), "name": target.name, "existed": False}
+
+
+# ==================== 文件整理（重命名 / 移动 / 回收站删除 / 电脑↔云端直传） & 共享剪贴板 ====================
+
+
+class RenameReq(BaseModel):
+    path: str
+    new_name: str
+
+
+class MoveReq(BaseModel):
+    paths: list[str]
+    target_dir: str
+
+
+class DeleteReq(BaseModel):
+    paths: list[str]
+
+
+class TransferReq(BaseModel):
+    paths: list[str]
+    target_dir: str = ""
+
+
+class ClipboardReq(BaseModel):
+    text: str
+
+
+def _ensure_mutable_pc_path(raw_path: str) -> Path:
+    real = _resolve_existing_path(raw_path)
+    parts = [pt.lower() for pt in real.parts]
+    if len(parts) <= 1:
+        raise HTTPException(status_code=403, detail="禁止修改或删除磁盘根目录")
+    if parts[1] in BLOCKED_UPLOAD_ROOTS:
+        raise HTTPException(status_code=403, detail="为保护系统安全，禁止修改系统目录内容")
+    if any(pt in {"$recycle.bin", "system volume information"} for pt in parts):
+        raise HTTPException(status_code=403, detail="禁止修改系统保护目录")
+    try:
+        if os.path.commonpath([str(real).lower(), str(BASE_DIR).lower()]) == str(BASE_DIR).lower():
+            raise HTTPException(status_code=403, detail="禁止修改或删除网盘程序自身目录")
+    except ValueError:
+        pass
+    return real
+
+
+def _send_to_recycle_bin_sync(target: Path) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("wFunc", ctypes.c_uint),
+            ("pFrom", wintypes.LPCWSTR),
+            ("pTo", wintypes.LPCWSTR),
+            ("fFlags", ctypes.c_ushort),
+            ("fAnyOperationsAborted", wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", wintypes.LPCWSTR),
+        ]
+
+    op = SHFILEOPSTRUCTW()
+    op.wFunc = 3  # FO_DELETE
+    op.pFrom = str(target) + "\0\0"
+    op.pTo = None
+    # FOF_SILENT=0x04 | FOF_NOCONFIRMATION=0x10 | FOF_ALLOWUNDO=0x40 | FOF_NOERRORUI=0x0400
+    op.fFlags = 0x04 | 0x10 | 0x40 | 0x0400
+    res = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if res != 0 or op.fAnyOperationsAborted:
+        raise RuntimeError(f"移入回收站失败（错误码 {res}）")
+
+
+def _unique_pc_dest(directory: Path, name: str) -> Path:
+    stem, suf = Path(name).stem, Path(name).suffix
+    dest = directory / name
+    c = 1
+    while dest.exists():
+        dest = directory / f"{stem} ({c}){suf}"
+        c += 1
+    return dest
+
+
+def _read_win_clipboard_sync() -> str:
+    import win32clipboard
+    import win32con
+
+    for _ in range(4):
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                    val = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+                    return str(val or "")[:65536]
+                return ""
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            time.sleep(0.03)
+    return ""
+
+
+def _write_win_clipboard_sync(text: str) -> None:
+    import win32clipboard
+    import win32con
+
+    for _ in range(4):
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
+                return
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            time.sleep(0.03)
+    raise RuntimeError("写入电脑剪贴板失败（剪贴板正被其他程序占用）")
+
+
+@app.post("/api/rename")
+async def api_rename(
+    req: RenameReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    new_name = (req.new_name or "").strip()
+    if not new_name or new_name in (".", "..") or len(new_name) > 160:
+        raise HTTPException(status_code=400, detail="请输入有效的新名称")
+    if any(ch in '\\/:*?"<>|' for ch in new_name) or new_name.endswith("."):
+        raise HTTPException(status_code=400, detail='名称不能包含 \\ / : * ? " < > | 或以小数点结尾')
+    if _is_cloud_path(req.path):
+        res = await _cloud_json("POST", "/api/rename", json_body={"path": _cloud_rel(req.path), "new_name": new_name})
+        parent_rel = "/".join(_cloud_rel(req.path).split("/")[:-1])
+        parent_uri = f"cloud://{parent_rel}" if parent_rel else "cloud://"
+        _record_activity("manage", f"云端重命名 → {new_name}", parent_uri, path=parent_uri)
+        return res
+    real = _ensure_mutable_pc_path(req.path)
+    target = real.parent / new_name
+    if target == real:
+        return {"ok": True, "path": str(real), "name": real.name}
+    if target.exists() and str(target).lower() != str(real).lower():
+        raise HTTPException(status_code=400, detail="同目录下已存在同名文件或文件夹")
+    old_name = real.name
+    try:
+        real.rename(target)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"重命名失败：{e}")
+    _record_activity("manage", f"重命名：{old_name} → {target.name}", str(target.parent), path=str(target.parent), extra={"file_path": str(target)})
+    return {"ok": True, "path": str(target), "name": target.name}
+
+
+@app.post("/api/move")
+async def api_move(
+    req: MoveReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if not req.paths:
+        raise HTTPException(status_code=400, detail="未选择任何文件")
+    target_cloud = _is_cloud_path(req.target_dir)
+    all_cloud = all(_is_cloud_path(p) for p in req.paths)
+    any_cloud = any(_is_cloud_path(p) for p in req.paths)
+    if target_cloud and all_cloud:
+        res = await _cloud_json(
+            "POST",
+            "/api/move",
+            json_body={"paths": [_cloud_rel(p) for p in req.paths], "target_dir": _cloud_rel(req.target_dir)},
+        )
+        _record_activity("manage", f"云端移动 {len(res.get('moved') or [])} 项", req.target_dir, path=req.target_dir)
+        return res
+    if target_cloud or any_cloud:
+        raise HTTPException(status_code=400, detail="跨端移动请使用「电脑 ↔ 云端直传」功能")
+
+    dest_dir = _resolve_upload_target(req.target_dir)
+    moved: list[dict[str, Any]] = []
+    failed: list[str] = []
+    for raw_p in req.paths[:50]:
+        try:
+            src = _ensure_mutable_pc_path(raw_p)
+            if src.parent.resolve() == dest_dir.resolve():
+                continue
+            if src.is_dir():
+                try:
+                    if os.path.commonpath([str(dest_dir.resolve()).lower(), str(src.resolve()).lower()]) == str(src.resolve()).lower():
+                        failed.append(f"{src.name}（不能移入自身子目录）")
+                        continue
+                except ValueError:
+                    pass
+            dst = _unique_pc_dest(dest_dir, src.name)
+            await asyncio.to_thread(shutil.move, str(src), str(dst))
+            moved.append({"name": dst.name, "path": str(dst)})
+        except Exception as e:
+            failed.append(f"{Path(raw_p).name}（{getattr(e, 'detail', None) or e}）")
+    if moved:
+        _record_activity(
+            "manage",
+            f"移动 {len(moved)} 项到「{dest_dir.name or str(dest_dir)}」",
+            str(dest_dir),
+            path=str(dest_dir),
+            status="warn" if failed else "ok",
+            extra={"failed": failed} if failed else None,
+        )
+    return {"ok": True, "moved": moved, "failed": failed, "target_dir": str(dest_dir)}
+
+
+@app.post("/api/delete")
+async def api_delete(
+    req: DeleteReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if not req.paths:
+        raise HTTPException(status_code=400, detail="未选择任何文件")
+    cloud_paths = [p for p in req.paths[:50] if _is_cloud_path(p)]
+    pc_paths = [p for p in req.paths[:50] if not _is_cloud_path(p)]
+    deleted: list[str] = []
+    failed: list[str] = []
+
+    if cloud_paths:
+        res = await _cloud_json("POST", "/api/delete", json_body={"paths": [_cloud_rel(p) for p in cloud_paths]})
+        deleted.extend(res.get("deleted") or [])
+        failed.extend(res.get("failed") or [])
+
+    last_parent = ""
+    for raw_p in pc_paths:
+        try:
+            src = _ensure_mutable_pc_path(raw_p)
+            last_parent = str(src.parent)
+            await asyncio.to_thread(_send_to_recycle_bin_sync, src)
+            deleted.append(src.name)
+        except Exception as e:
+            failed.append(f"{Path(raw_p).name}（{getattr(e, 'detail', None) or e}）")
+
+    if deleted:
+        where = "回收站" if pc_paths and not cloud_paths else ("云端空间" if cloud_paths and not pc_paths else "回收站/云端")
+        preview = "、".join(deleted[:2]) + (f" 等 {len(deleted)} 项" if len(deleted) > 2 else "")
+        _record_activity(
+            "manage",
+            f"删除（{where}）：{preview}",
+            last_parent or "cloud://",
+            path=last_parent or "cloud://",
+            status="warn" if failed else "ok",
+            extra={"failed": failed} if failed else None,
+        )
+    return {"ok": True, "deleted": deleted, "failed": failed, "recycle_bin": bool(pc_paths)}
+
+
+@app.post("/api/transfer")
+async def api_transfer(
+    req: TransferReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if not req.paths:
+        raise HTTPException(status_code=400, detail="未选择任何文件")
+    base, tok = _cloud_fs_info()
+    sess = await _get_http_session()
+    transferred: list[dict[str, Any]] = []
+    failed: list[str] = []
+    total_bytes = 0
+
+    first_cloud = _is_cloud_path(req.paths[0])
+    if not first_cloud:
+        # 电脑 → 上海云盘（Tailscale 后台流式直传）
+        cloud_dir = req.target_dir.strip() if _is_cloud_path(req.target_dir.strip()) else "cloud://"
+        rel_dir = _cloud_rel(cloud_dir)
+        for raw_p in req.paths[:20]:
+            try:
+                real = _resolve_existing_path(raw_p)
+                if not real.is_file():
+                    failed.append(f"{real.name}（仅支持文件直传）")
+                    continue
+                fsize = real.stat().st_size
+
+                async def _file_gen(fp: Path = real):
+                    with fp.open("rb") as f:
+                        while True:
+                            chunk = await asyncio.to_thread(f.read, 512 * 1024)
+                            if not chunk:
+                                break
+                            yield chunk
+
+                headers = {"Content-Length": str(fsize)}
+                if tok:
+                    headers["X-Cloud-Token"] = tok
+                async with sess.post(
+                    f"{base}/api/upload",
+                    params={"target_dir": rel_dir, "filename": real.name},
+                    headers=headers,
+                    data=_file_gen(),
+                    timeout=aiohttp.ClientTimeout(total=600),
+                ) as resp:
+                    res = await resp.json(content_type=None)
+                    if resp.status >= 400:
+                        raise RuntimeError(res.get("detail") or f"HTTP {resp.status}")
+                    transferred.append({"name": res.get("name") or real.name, "path": res.get("path") or "", "size": fsize, "parent": cloud_dir})
+                    total_bytes += fsize
+            except Exception as e:
+                failed.append(f"{Path(raw_p).name}（{e}）")
+        if transferred:
+            preview = "、".join(x["name"] for x in transferred[:2]) + (f" 等 {len(transferred)} 个" if len(transferred) > 2 else "")
+            _record_activity(
+                "transfer",
+                f"备份到上海云盘：{preview}",
+                cloud_dir,
+                path=cloud_dir,
+                size=total_bytes,
+                status="warn" if failed else "ok",
+                extra={"files": transferred, "failed": failed},
+            )
+        return {"ok": True, "direction": "to_cloud", "transferred": transferred, "failed": failed, "target_dir": cloud_dir}
+
+    # 上海云盘 → 电脑（Tailscale 后台流式直传）
+    pc_dir_str = req.target_dir.strip() or str(CONFIG.get("upload_dir") or str(UPLOAD_DIR))
+    dest_dir = _resolve_upload_target(pc_dir_str)
+    for raw_p in req.paths[:20]:
+        try:
+            rel = _cloud_rel(raw_p)
+            fname = rel.split("/")[-1] or "cloud_file"
+            headers = {"X-Cloud-Token": tok} if tok else {}
+            async with sess.get(
+                f"{base}/api/raw",
+                params={"path": rel},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=600),
+            ) as resp:
+                if resp.status >= 400:
+                    raise RuntimeError(f"云端读取失败 ({resp.status})")
+                dest = _unique_pc_dest(dest_dir, fname)
+                written = 0
+                with dest.open("wb") as out:
+                    async for chunk in resp.content.iter_chunked(512 * 1024):
+                        out.write(chunk)
+                        written += len(chunk)
+                transferred.append({"name": dest.name, "path": str(dest), "size": written, "parent": str(dest_dir)})
+                total_bytes += written
+        except Exception as e:
+            failed.append(f"{raw_p.split('/')[-1]}（{e}）")
+    if transferred:
+        preview = "、".join(x["name"] for x in transferred[:2]) + (f" 等 {len(transferred)} 个" if len(transferred) > 2 else "")
+        _record_activity(
+            "transfer",
+            f"从云盘拉回电脑：{preview}",
+            str(dest_dir),
+            path=str(dest_dir),
+            size=total_bytes,
+            status="warn" if failed else "ok",
+            extra={"files": transferred, "failed": failed},
+        )
+    return {"ok": True, "direction": "to_pc", "transferred": transferred, "failed": failed, "target_dir": str(dest_dir)}
+
+
+@app.get("/api/clipboard")
+async def api_get_clipboard(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    txt = await asyncio.to_thread(_read_win_clipboard_sync)
+    return {"ok": True, "text": txt, "length": len(txt), "source": "pc"}
+
+
+@app.post("/api/clipboard")
+async def api_set_clipboard(
+    req: ClipboardReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    txt = req.text or ""
+    if len(txt) > 65536:
+        raise HTTPException(status_code=400, detail="剪贴板内容最多 64KB")
+    await asyncio.to_thread(_write_win_clipboard_sync, txt)
+    return {"ok": True, "length": len(txt), "source": "pc"}
+
+
+@app.post("/api/upload")
+async def api_upload(
+    files: list[UploadFile] = File(...),
+    target_dir: str = Form(default=""),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> JSONResponse:
+    _require_auth(pcfileweb_session)
+    effective_dir = target_dir.strip() or str(CONFIG.get("upload_dir") or str(UPLOAD_DIR))
+    if _is_cloud_path(effective_dir):
+        rel = _cloud_rel(effective_dir)
+        base, tok = _cloud_fs_info()
+        saved: list[dict[str, Any]] = []
+        sess = await _get_http_session()
+        for uf in files:
+            orig = Path(uf.filename or "upload.bin").name
+            uf.file.seek(0, os.SEEK_END)
+            fsize = uf.file.tell()
+            uf.file.seek(0)
+
+            async def _chunk_gen(upload_f=uf):
+                while True:
+                    chunk = await upload_f.read(512 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+
+            headers = {"Content-Length": str(fsize)}
+            if tok:
+                headers["X-Cloud-Token"] = tok
+            try:
+                async with sess.post(
+                    f"{base}/api/upload",
+                    params={"target_dir": rel, "filename": orig},
+                    headers=headers,
+                    data=_chunk_gen(),
+                    timeout=aiohttp.ClientTimeout(total=600),
+                ) as resp:
+                    res = await resp.json(content_type=None)
+                    if resp.status >= 400:
+                        raise HTTPException(status_code=resp.status, detail=res.get("detail") or "上传到云端失败")
+                    saved.append({"name": res["name"], "path": res["path"], "size": int(res.get("size") or fsize)})
+            except HTTPException:
+                raise
+            except Exception as e:
+                raise HTTPException(status_code=503, detail=f"上传到云端空间失败：{e}")
+        _cloud_info_cache["ts"] = 0.0
+        cloud_dir = _cloud_uri(rel)
+        folder_label = rel.split("/")[-1] if rel else "云端空间"
+        if saved:
+            total_up = sum(x["size"] for x in saved)
+            names_preview = "、".join(x["name"] for x in saved[:2]) + (f" 等 {len(saved)} 个" if len(saved) > 2 else "")
+            _record_activity(
+                "upload",
+                f"上传到「☁️ {folder_label}」：{names_preview}",
+                cloud_dir,
+                path=cloud_dir,
+                size=total_up,
+                extra={
+                    "count": len(saved),
+                    "file_path": saved[0]["path"] if len(saved) == 1 else "",
+                    "files": [{"name": x["name"], "path": x["path"], "parent": cloud_dir, "size": x["size"]} for x in saved[:20]],
+                },
+            )
+        return JSONResponse({"ok": True, "saved": saved, "upload_dir": cloud_dir, "folder_name": folder_label})
+
+    upload_root = _resolve_upload_target(target_dir)
+
+    saved: list[dict[str, Any]] = []
+    for uf in files:
+        orig = Path(uf.filename or "upload.bin").name
+        safe = "".join("_" if c in '\\/:*?"<>|' else c for c in orig).strip() or "upload.bin"
+        stem = Path(safe).stem
+        suffix = Path(safe).suffix
+        target = upload_root / safe
+        counter = 1
+        while target.exists():
+            target = upload_root / f"{stem} ({counter}){suffix}"
+            counter += 1
+
+        total_bytes = 0
+        try:
+            with target.open("wb") as out:
+                while True:
+                    chunk = await uf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    total_bytes += len(chunk)
+        except PermissionError:
+            raise HTTPException(status_code=403, detail=f"无权写入该目录：{upload_root}")
+        saved.append({"name": target.name, "path": str(target), "size": total_bytes})
+
+    folder_label = upload_root.name or str(upload_root)
+    if saved:
+        total_up = sum(x["size"] for x in saved)
+        names_preview = "、".join(x["name"] for x in saved[:2]) + (f" 等 {len(saved)} 个" if len(saved) > 2 else "")
+        _record_activity(
+            "upload",
+            f"上传到「{folder_label}」：{names_preview}",
+            str(upload_root),
+            path=str(upload_root),
+            size=total_up,
+            extra={
+                "count": len(saved),
+                "file_path": saved[0]["path"] if len(saved) == 1 else "",
+                "files": [{"name": x["name"], "path": x["path"], "parent": str(upload_root), "size": x["size"]} for x in saved[:20]],
+            },
+        )
+    return JSONResponse({"ok": True, "saved": saved, "upload_dir": str(upload_root), "folder_name": folder_label})
+
+
+# ==================== 笔记本远程轻控接口（仅限已登录会话） ====================
+
+
+class ClipboardSetBody(BaseModel):
+    text: str
+
+
+class ShutdownBody(BaseModel):
+    minutes: int = 30
+    cancel: bool = False
+
+
+@app.get("/api/pc/screenshot")
+def api_pc_screenshot(
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> Response:
+    _require_auth(pcfileweb_session)
+    try:
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab()
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        max_w = 1600
+        if img.width > max_w:
+            ratio = max_w / float(img.width)
+            img = img.resize((max_w, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=82, optimize=True)
+        return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"截屏失败（可能处于锁屏或无桌面会话状态）：{e}")
+
+
+@app.get("/api/pc/clipboard")
+def api_pc_get_clipboard(
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> JSONResponse:
+    _require_auth(pcfileweb_session)
+    try:
+        ps = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $c = Get-Clipboard -Raw -ErrorAction SilentlyContinue; if ($null -ne $c) { [Console]::Out.Write($c) }"
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        txt = (res.stdout or b"").decode("utf-8", errors="replace")
+        return JSONResponse({"ok": True, "text": txt[:16000], "truncated": len(txt) > 16000})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"读取剪贴板失败：{e}")
+
+
+@app.post("/api/pc/clipboard")
+def api_pc_set_clipboard(
+    body: ClipboardSetBody,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> JSONResponse:
+    _require_auth(pcfileweb_session)
+    txt = body.text or ""
+    if len(txt) > 32000:
+        raise HTTPException(status_code=400, detail="剪贴板内容过长（最多 32000 字）")
+    try:
+        ps = "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); $t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t"
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            input=txt.encode("utf-8"),
+            capture_output=True,
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if res.returncode != 0:
+            err = (res.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise RuntimeError(err or f"exit {res.returncode}")
+        return JSONResponse({"ok": True, "length": len(txt)})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"写入剪贴板失败：{e}")
+
+
+@app.post("/api/pc/lock")
+def api_pc_lock(
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> JSONResponse:
+    _require_auth(pcfileweb_session)
+    try:
+        import ctypes
+
+        ok = bool(ctypes.windll.user32.LockWorkStation())
+        if not ok:
+            raise RuntimeError("系统拒绝锁屏请求")
+        return JSONResponse({"ok": True, "message": "笔记本已锁定屏幕"})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"锁屏失败：{e}")
+
+
+@app.post("/api/pc/shutdown")
+def api_pc_shutdown(
+    body: ShutdownBody,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> JSONResponse:
+    _require_auth(pcfileweb_session)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if body.cancel:
+        res = subprocess.run(["shutdown", "/a"], capture_output=True, timeout=6, creationflags=flags)
+        if res.returncode == 0:
+            return JSONResponse({"ok": True, "message": "已取消笔记本的定时关机计划"})
+        return JSONResponse({"ok": True, "message": "当前没有正在倒计时的关机计划"})
+    mins = int(body.minutes or 0)
+    if not (1 <= mins <= 720):
+        raise HTTPException(status_code=400, detail="定时关机分钟数必须在 1～720 之间")
+    res = subprocess.run(
+        ["shutdown", "/s", "/t", str(mins * 60)],
+        capture_output=True,
+        timeout=6,
+        creationflags=flags,
+    )
+    if res.returncode != 0:
+        raise HTTPException(status_code=500, detail="设置定时关机失败（可能已有其他关机计划，请先取消）")
+    return JSONResponse({"ok": True, "minutes": mins, "message": f"已设置 {mins} 分钟后自动关机"})
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    ZIP_TMP_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = BASE_DIR / "server.log"
+    if sys.stdout is None or sys.stderr is None:
+        log_fp = log_path.open("a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_fp
+        if sys.stderr is None:
+            sys.stderr = log_fp
+
+    host = CONFIG.get("host", "0.0.0.0")
+    port = int(os.environ.get("PCFILEWEB_PORT") or CONFIG.get("port", 8090))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            print(f"[PCFileWeb] 端口 {port} 已在运行，跳过重复启动。")
+            sys.exit(0)
+
+    print(f"[PCFileWeb] 启动手机可视化文件管理器 v2.0: http://{host}:{port}")
+    uvicorn.run(app, host=host, port=port, log_level="info", use_colors=False)

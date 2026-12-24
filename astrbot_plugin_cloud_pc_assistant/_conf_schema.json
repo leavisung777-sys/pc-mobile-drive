@@ -1,0 +1,26 @@
+{
+  "owner_qq_list": {
+    "description": "主人 QQ 白名单（仅允许列表中 QQ 或管理员私聊调用）",
+    "type": "list",
+    "default": [
+      ""
+    ]
+  },
+  "pc_web_url": {
+    "description": "笔记本手机网盘的 Tailscale 地址",
+    "type": "string",
+    "hint": "填写你电脑的 Tailscale IP + 端口，例如 http://100.x.x.x:8090",
+    "default": "http://127.0.0.1:8090"
+  },
+  "pc_web_password": {
+    "description": "笔记本手机网盘的登录密码（填完后即可用云端 QQ 远程逛和拿你电脑里的文件）",
+    "type": "string",
+    "hint": "填你手机网盘当前的登录密码（初始为 ar6ft9p2，若你已改过请填新密码）",
+    "default": ""
+  },
+  "max_file_size_mb": {
+    "description": "QQ 私聊发文件的体积上限 (MB)",
+    "type": "int",
+    "default": 100
+  }
+}
