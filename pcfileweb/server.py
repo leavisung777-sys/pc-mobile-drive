@@ -509,6 +509,37 @@ def _get_drives() -> list[dict[str, Any]]:
     return drives
 
 
+PROTECTED_APP_FILES = {"config.json", "sessions.json", "initial_password.txt"}
+DANGEROUS_INLINE_MIMES = {
+    "text/html",
+    "application/xhtml+xml",
+    "image/svg+xml",
+    "text/xml",
+    "application/xml",
+    "text/javascript",
+    "application/javascript",
+    "application/x-javascript",
+}
+FORCE_ATTACHMENT_EXTS = {".html", ".htm", ".xhtml", ".mhtml", ".mht", ".js", ".mjs"}
+
+
+def _json_for_script(val: Any) -> str:
+    return (
+        json.dumps(val, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def _is_dangerous_inline(filename: str, media_type: str) -> tuple[bool, bool]:
+    mime_base = (media_type or "").split(";", 1)[0].strip().lower()
+    ext = Path(filename or "").suffix.lower()
+    is_dangerous = mime_base in DANGEROUS_INLINE_MIMES or ext in FORCE_ATTACHMENT_EXTS or ext in {".svg", ".xml"}
+    force_attach = ext in FORCE_ATTACHMENT_EXTS or mime_base in {"text/html", "application/xhtml+xml", "text/javascript", "application/javascript"}
+    return is_dangerous, force_attach
+
+
 def _resolve_existing_path(raw: str) -> Path:
     p_str = (raw or "").strip()
     if not p_str:
@@ -524,6 +555,13 @@ def _resolve_existing_path(raw: str) -> Path:
         raise HTTPException(status_code=400, detail=f"无效路径: {e}")
     if not real.exists():
         raise HTTPException(status_code=404, detail="文件或文件夹不存在")
+    try:
+        if real.parent.resolve() == BASE_DIR.resolve() and real.name.lower() in PROTECTED_APP_FILES:
+            raise HTTPException(status_code=403, detail="为保护账号与凭据安全，禁止通过网盘读取程序敏感配置文件")
+    except HTTPException:
+        raise
+    except OSError:
+        pass
     return real
 
 
@@ -1149,11 +1187,19 @@ async def _tailscale_only_guard(request: Request, call_next):
     if CONFIG.get("tailscale_only", False):
         peer = request.client.host if request.client else ""
         if not _is_tailscale_or_local_ip(peer):
-            return JSONResponse(
+            resp = JSONResponse(
                 {"detail": "已开启「仅允许本机与 Tailscale 内网访问」，陌生局域网访问已被拦截。"},
                 status_code=403,
             )
-    return await call_next(request)
+            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            resp.headers.setdefault("Referrer-Policy", "same-origin")
+            return resp
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    return resp
 
 
 class LoginReq(BaseModel):
@@ -2143,13 +2189,18 @@ async def api_login(req: LoginReq, request: Request, response: Response) -> dict
 
 
 @app.post("/api/logout")
-async def api_logout(response: Response, pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+async def api_logout(request: Request, response: Response, pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
     sid = _extract_sid(pcfileweb_session)
     if sid:
         _sessions.pop(sid, None)
         _revoked_sids.add(sid)
         _save_sessions(force=True)
-    response.delete_cookie(COOKIE_NAME)
+    response.delete_cookie(
+        COOKIE_NAME,
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+    )
     return {"ok": True}
 
 
@@ -2163,8 +2214,8 @@ async def api_change_password(
     _require_auth(pcfileweb_session)
     if not _verify_password(req.old_password, CONFIG["password_hash"]):
         raise HTTPException(status_code=400, detail="当前密码不正确")
-    if len(req.new_password.strip()) < 4:
-        raise HTTPException(status_code=400, detail="新密码至少 4 位")
+    if len(req.new_password.strip()) < 6:
+        raise HTTPException(status_code=400, detail="新密码至少 6 位")
 
     CONFIG["password_hash"] = _hash_password(req.new_password.strip())
     CONFIG["secret_key"] = secrets.token_hex(32)
@@ -2181,7 +2232,7 @@ async def api_change_password(
         except OSError:
             pass
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _get_real_client_ip(request)
     ua = request.headers.get("user-agent", "")
     token = _make_token(CONFIG["secret_key"], client_ip=client_ip, ua=ua)
     response.set_cookie(
@@ -2189,6 +2240,7 @@ async def api_change_password(
         value=token,
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
+        secure=_is_https_request(request),
         samesite="lax",
     )
     return {
@@ -2773,7 +2825,7 @@ async def api_dl_landing(token: str, go: int = Query(0)) -> HTMLResponse:
         if (window.history.length > 1) window.history.back();
         else window.location.href = "/";
       }});
-      var rawUrl = {json.dumps(raw_url)};
+      var rawUrl = {_json_for_script(raw_url)};
       var autoGo = {1 if (go == 1 and not is_image) else 0};
       var isHttps = location.protocol === "https:";
       var openBtn = document.getElementById("openRealSafariBtn");
@@ -2836,11 +2888,15 @@ async def api_raw(
             raise HTTPException(status_code=resp.status, detail=txt[:200] or "云端文件读取失败")
 
         media_type = resp.headers.get("Content-Type") or mimetypes.guess_type(fname)[0] or "application/octet-stream"
+        is_danger, force_attach = _is_dangerous_inline(fname, media_type)
         out_headers = {
-            "Content-Disposition": _content_disposition(fname, as_attachment=bool(download)),
+            "Content-Disposition": _content_disposition(fname, as_attachment=(bool(download) or force_attach)),
             "Cache-Control": "private, max-age=60",
             "Accept-Ranges": "bytes",
+            "X-Content-Type-Options": "nosniff",
         }
+        if is_danger:
+            out_headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
         if resp.headers.get("Content-Length"):
             out_headers["Content-Length"] = resp.headers["Content-Length"]
         if resp.headers.get("Content-Range"):
@@ -2879,11 +2935,15 @@ async def api_raw(
     media_type, _ = mimetypes.guess_type(str(real))
     if not media_type:
         media_type = "application/octet-stream"
+    is_danger, force_attach = _is_dangerous_inline(real.name, media_type)
 
     headers = {
-        "Content-Disposition": _content_disposition(real.name, as_attachment=bool(download)),
+        "Content-Disposition": _content_disposition(real.name, as_attachment=(bool(download) or force_attach)),
         "Cache-Control": "private, max-age=60",
+        "X-Content-Type-Options": "nosniff",
     }
+    if is_danger:
+        headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
     rng = (request.headers.get("range") or "").strip().lower()
     if download and (not rng or rng.startswith("bytes=0-")):
         try:
@@ -3133,6 +3193,11 @@ def _resolve_upload_target(raw_dir: str) -> Path:
         raise HTTPException(status_code=403, detail="为保护系统安全，禁止上传到系统受保护目录")
     if any(pt in {"$recycle.bin", "system volume information"} for pt in parts):
         raise HTTPException(status_code=403, detail="禁止上传到系统回收站或保护目录")
+    try:
+        if os.path.commonpath([str(real).lower(), str(BASE_DIR.resolve()).lower()]) == str(BASE_DIR.resolve()).lower():
+            raise HTTPException(status_code=403, detail="为保护程序与配置安全，禁止上传或新建目录到网盘程序自身目录")
+    except ValueError:
+        pass
     return real
 
 
@@ -3605,7 +3670,9 @@ async def api_upload(
     saved: list[dict[str, Any]] = []
     for uf in files:
         orig = Path(uf.filename or "upload.bin").name
-        safe = "".join("_" if c in '\\/:*?"<>|' else c for c in orig).strip() or "upload.bin"
+        safe = "".join("_" if c in '\\/:*?"<>|' else c for c in orig).strip()
+        if not safe or safe in (".", ".."):
+            safe = "upload.bin"
         stem = Path(safe).stem
         suffix = Path(safe).suffix
         target = upload_root / safe

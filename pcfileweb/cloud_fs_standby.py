@@ -33,6 +33,51 @@ LOGIN_WINDOW_SECONDS = 300
 MAX_BATCH_QQ_FILES = 10
 MAX_ZIP_FILES = 100
 MAX_ZIP_TOTAL_BYTES = 1500 * 1024 * 1024
+MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
+DANGEROUS_INLINE_MIMES = {
+    "text/html",
+    "application/xhtml+xml",
+    "image/svg+xml",
+    "text/xml",
+    "application/xml",
+    "text/javascript",
+    "application/javascript",
+    "application/x-javascript",
+}
+FORCE_ATTACHMENT_EXTS = {".html", ".htm", ".xhtml", ".mhtml", ".mht", ".js", ".mjs"}
+
+
+def _json_for_script(val) -> str:
+    return (
+        json.dumps(val, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def _is_dangerous_inline(filename: str, media_type: str) -> tuple[bool, bool]:
+    mime_base = (media_type or "").split(";", 1)[0].strip().lower()
+    ext = Path(filename or "").suffix.lower()
+    is_danger = mime_base in DANGEROUS_INLINE_MIMES or ext in FORCE_ATTACHMENT_EXTS or ext in {".svg", ".xml"}
+    force_attach = ext in FORCE_ATTACHMENT_EXTS or mime_base in {"text/html", "application/xhtml+xml", "text/javascript", "application/javascript"}
+    return is_danger, force_attach
+
+
+def _is_trusted_proxy_ip(ip_str: str) -> bool:
+    import ipaddress as _ipaddr
+    s = (ip_str or "").strip()
+    if not s:
+        return False
+    try:
+        ip = _ipaddr.ip_address(s)
+        if ip.is_loopback:
+            return True
+        if isinstance(ip, _ipaddr.IPv4Address) and ip in _ipaddr.ip_network("100.64.0.0/10"):
+            return True
+        return False
+    except ValueError:
+        return False
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".ico", ".avif"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
@@ -160,7 +205,7 @@ def _render_dl_landing_html(info: dict, go: int) -> bytes:
         if (window.history.length > 1) window.history.back();
         else window.location.href = "/";
       }});
-      var rawUrl = {json.dumps(raw_url)};
+      var rawUrl = {_json_for_script(raw_url)};
       var autoGo = {1 if (go == 1 and not is_image) else 0};
       var openBtn = document.getElementById("openRealSafariBtn");
       var dlBtn = document.getElementById("directDlBtn");
@@ -298,7 +343,9 @@ def resolve_path(raw: str) -> tuple[Path, str]:
 
 def _unique_dest(parent: Path, raw_name: str) -> Path:
     orig = Path(raw_name or "upload.bin").name
-    safe = "".join("_" if c in '\\/:*?"<>|' else c for c in orig).strip() or "upload.bin"
+    safe = "".join("_" if c in '\\/:*?"<>|' else c for c in orig).strip()
+    if not safe or safe in (".", ".."):
+        safe = "upload.bin"
     stem, suf = Path(safe).stem, Path(safe).suffix
     dest = parent / safe
     c = 1
@@ -735,10 +782,29 @@ class CloudFSHandler(BaseHTTPRequestHandler):
     def _is_authed(self) -> bool:
         return self._token_ok() or self._cookie_ok()
 
+    def _real_client_ip(self) -> str:
+        peer = self.client_address[0] if self.client_address else "unknown"
+        if _is_trusted_proxy_ip(peer):
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            xri = (self.headers.get("X-Real-IP") or "").strip()
+            return xri or xff or peer
+        return peer
+
+    def _is_https_req(self) -> bool:
+        peer = self.client_address[0] if self.client_address else ""
+        if _is_trusted_proxy_ip(peer):
+            proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+            if proto == "https":
+                return True
+        return False
+
     def _send_bytes(self, code: int, body: bytes, content_type: str, extra_headers: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "same-origin")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -754,6 +820,8 @@ class CloudFSHandler(BaseHTTPRequestHandler):
         clen = int(self.headers.get("Content-Length") or "0")
         if clen <= 0:
             return {}
+        if clen > MAX_JSON_BODY_BYTES:
+            raise ValueError("Request body too large")
         return json.loads(self.rfile.read(clen).decode("utf-8"))
 
     def do_GET(self):
@@ -990,7 +1058,11 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                     self._send_json(413, {"detail": "图片过大"})
                     return
                 ctype = mimetypes.guess_type(str(target))[0] or "image/jpeg"
-                self._send_bytes(200, target.read_bytes(), ctype, {"Cache-Control": "private, max-age=86400"})
+                hdrs = {"Cache-Control": "private, max-age=86400"}
+                is_danger, _ = _is_dangerous_inline(target.name, ctype)
+                if is_danger:
+                    hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+                self._send_bytes(200, target.read_bytes(), ctype, hdrs)
                 return
 
             if path_only == "/api/image-meta":
@@ -1063,11 +1135,16 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                         return
                     code = 206
                 length = max(0, end - start + 1) if size > 0 else 0
+                is_danger, force_attach = _is_dangerous_inline(target.name, ctype)
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Disposition", _content_disposition(target.name, download))
+                self.send_header("Content-Disposition", _content_disposition(target.name, download or force_attach))
                 self.send_header("Cache-Control", "private, max-age=60")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "same-origin")
+                if is_danger:
+                    self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
                 if code == 206:
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
                 self.send_header("Content-Length", str(length))
@@ -1188,7 +1265,7 @@ class CloudFSHandler(BaseHTTPRequestHandler):
         try:
             # ---- Public login/logout ----
             if path_only == "/api/login":
-                client_ip = self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "unknown")
+                client_ip = self._real_client_ip()
                 now = time.time()
                 with _lock:
                     recent = [t for t in _login_failures.get(client_ip, []) if now - t < LOGIN_WINDOW_SECONDS]
@@ -1214,12 +1291,14 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 with _lock:
                     _login_failures.pop(client_ip, None)
                 tok = _make_cookie_token(str(cfg.get("secret_key") or ""))
-                cookie_hdr = f"{COOKIE_NAME}={tok}; Max-Age={SESSION_TTL_SECONDS}; Path=/; HttpOnly; SameSite=Lax"
+                sec = "; Secure" if self._is_https_req() else ""
+                cookie_hdr = f"{COOKIE_NAME}={tok}; Max-Age={SESSION_TTL_SECONDS}; Path=/; HttpOnly; SameSite=Lax{sec}"
                 self._send_json(200, {"ok": True}, {"Set-Cookie": cookie_hdr})
                 return
 
             if path_only == "/api/logout":
-                cookie_hdr = f"{COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"
+                sec = "; Secure" if self._is_https_req() else ""
+                cookie_hdr = f"{COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax{sec}"
                 self._send_json(200, {"ok": True}, {"Set-Cookie": cookie_hdr})
                 return
 

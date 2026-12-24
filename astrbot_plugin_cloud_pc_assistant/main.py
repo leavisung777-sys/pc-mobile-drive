@@ -11,6 +11,7 @@ import random
 import re
 import secrets
 import shutil
+import socket
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import astrbot.api.message_components as Comp
@@ -1503,7 +1504,19 @@ class CloudPCAssistant(Star):
     # ==================== 链接真实抓取 / 复习错题 / 记账 / 灵感 / 懂你档案 ====================
 
     @staticmethod
-    def _is_safe_public_url(url: str) -> bool:
+    def _is_public_ip(ip_obj) -> bool:
+        return not (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+            or (isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in ipaddress.ip_network("100.64.0.0/10"))
+        )
+
+    @classmethod
+    def _is_safe_public_url(cls, url: str) -> bool:
         try:
             u = urlparse(url.strip())
             if u.scheme not in {"http", "https"} or not u.hostname:
@@ -1513,36 +1526,66 @@ class CloudPCAssistant(Star):
                 return False
             try:
                 ip = ipaddress.ip_address(host)
-                if (
-                    ip.is_private
-                    or ip.is_loopback
-                    or ip.is_link_local
-                    or ip.is_multicast
-                    or ip.is_reserved
-                    or ip in ipaddress.ip_network("100.64.0.0/10")
-                ):
-                    return False
+                return cls._is_public_ip(ip)
             except ValueError:
                 pass
             return True
         except Exception:
             return False
 
+    @classmethod
+    async def _is_safe_public_url_async(cls, url: str) -> bool:
+        if not cls._is_safe_public_url(url):
+            return False
+        try:
+            u = urlparse(url.strip())
+            host = (u.hostname or "").strip("[]")
+            port = u.port or (443 if u.scheme == "https" else 80)
+            loop = asyncio.get_running_loop()
+            infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            if not infos:
+                return False
+            for info in infos:
+                ip_str = info[4][0].split("%", 1)[0]
+                ip = ipaddress.ip_address(ip_str)
+                if not cls._is_public_ip(ip):
+                    return False
+            return True
+        except Exception:
+            return False
+
     async def _fetch_url_article(self, url: str) -> tuple[str, str]:
         u = (url or "").strip()
-        if not self._is_safe_public_url(u):
-            raise RuntimeError("仅支持抓取公开的 http/https 网页链接。")
+        if not await self._is_safe_public_url_async(u):
+            raise RuntimeError("仅支持抓取公开的 http/https 网页链接（已拦截内网或保留地址）。")
         async with aiohttp.ClientSession(headers=WEB_HEADERS) as sess:
-            async with sess.get(u, timeout=aiohttp.ClientTimeout(total=12), allow_redirects=True) as r:
-                if r.status >= 400:
-                    raise RuntimeError(f"网页返回 HTTP {r.status}，无法抓取正文（未编造内容）。")
-                ctype = (r.headers.get("Content-Type") or "").lower()
-                if "html" not in ctype and "text" not in ctype and "xml" not in ctype:
-                    raise RuntimeError(f"该链接不是网页正文（Content-Type: {ctype or '未知'}）。")
-                raw = await r.read()
-                if len(raw) > 2 * 1024 * 1024:
-                    raw = raw[: 2 * 1024 * 1024]
-                html_txt = raw.decode("utf-8", errors="ignore")
+            cur_url = u
+            raw = b""
+            for _ in range(4):
+                async with sess.get(
+                    cur_url, timeout=aiohttp.ClientTimeout(total=12), allow_redirects=False
+                ) as r:
+                    if r.status in {301, 302, 303, 307, 308}:
+                        loc = (r.headers.get("Location") or "").strip()
+                        if not loc:
+                            raise RuntimeError("网页重定向缺少目标地址。")
+                        next_url = urljoin(cur_url, loc)
+                        if not await self._is_safe_public_url_async(next_url):
+                            raise RuntimeError("重定向目标属于内网或非公开地址，已安全拦截。")
+                        cur_url = next_url
+                        continue
+                    if r.status >= 400:
+                        raise RuntimeError(f"网页返回 HTTP {r.status}，无法抓取正文（未编造内容）。")
+                    ctype = (r.headers.get("Content-Type") or "").lower()
+                    if "html" not in ctype and "text" not in ctype and "xml" not in ctype:
+                        raise RuntimeError(f"该链接不是网页正文（Content-Type: {ctype or '未知'}）。")
+                    raw = await r.read()
+                    if len(raw) > 2 * 1024 * 1024:
+                        raw = raw[: 2 * 1024 * 1024]
+                    break
+            else:
+                raise RuntimeError("网页重定向次数过多，已停止抓取。")
+            html_txt = raw.decode("utf-8", errors="ignore")
         tm = re.search(r"<title[^>]*>(.*?)</title>", html_txt, re.I | re.S)
         title = self._strip_html(tm.group(1))[:100] if tm else urlparse(u).netloc
         cleaned = re.sub(
