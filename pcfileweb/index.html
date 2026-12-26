@@ -2107,7 +2107,113 @@
       margin-bottom: 10px;
       font-size: 12px;
       color: var(--sub);
+      flex-wrap: wrap;
     }
+    .note-editor-ta {
+      width: 100%;
+      min-height: 52vh;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+    }
+    .note-editor-ta:focus { border-color: var(--accent); }
+    .zip-entry-list { display: flex; flex-direction: column; gap: 6px; }
+    .zip-entry-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 0.5px solid var(--border);
+    }
+    .zip-entry-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+      cursor: pointer;
+    }
+    .zip-entry-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-all;
+      line-height: 1.3;
+    }
+    .zip-entry-sub { font-size: 11px; color: var(--sub); margin-top: 2px; }
+    .zip-entry-btns { display: flex; gap: 5px; flex-shrink: 0; }
+    .timeline-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--sub);
+      margin: 12px 2px 6px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: var(--soft);
+    }
+    .timeline-head:first-child { margin-top: 2px; }
+    .quick-pin-tag {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .doc-find-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding: 6px 8px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .doc-find-bar input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    mark.doc-hl {
+      background: rgba(255, 204, 0, 0.45);
+      color: inherit;
+      border-radius: 3px;
+      padding: 0 1px;
+    }
+    mark.doc-hl.cur {
+      background: #ff9500;
+      color: #fff;
+    }
+    .xlsx-tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      margin-bottom: 6px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .xlsx-tabs::-webkit-scrollbar { display: none; }
     .md-view {
       font-size: 14px;
       line-height: 1.7;
@@ -2369,10 +2475,10 @@
 
     <!-- 首页：仪表盘优先 -->
     <div id="homeSection" class="container">
-      <!-- 笔记本关机时自动显示的上海 24h 云盘待机横幅 -->
+      <!-- 笔记本关机时自动显示的云端 24h 网盘待机横幅 -->
       <div id="standbyBanner" class="sync-alert-box standby-banner hidden">
         <div style="min-width:0;">
-          <div style="font-weight:700;font-size:13px;">💤 笔记本未开机 · 上海 24h 云盘独立模式</div>
+          <div style="font-weight:700;font-size:13px;">💤 笔记本未开机 · 云端 24h 网盘独立模式</div>
           <div style="font-size:11.5px;color:var(--sub);margin-top:2px;">当前可正常浏览、上传、预览和秒发 QQ 云端文件；电脑开机后点右侧刷新即可恢复 C/D 盘</div>
         </div>
         <button id="recheckLaptopBtn" class="pill" type="button" style="flex-shrink:0;">↻ 重连电脑</button>
@@ -2506,6 +2612,7 @@
         </div>
         <div class="controls-right">
           <button class="pill" id="viewToggleBtn" type="button">⊞ 网格</button>
+          <button class="pill hidden" id="timelineToggleBtn" type="button">📅 按月</button>
           <button class="pill" id="selectModeBtn" type="button">☑️ 多选</button>
         </div>
       </div>
@@ -2515,6 +2622,7 @@
       <div class="section-title" style="margin-top:4px;">
         <span id="dirStatus">加载中...</span>
         <div style="display:flex;gap:6px;align-items:center;">
+          <button id="dirNewNoteBtn" class="pill hidden" type="button" style="padding:3px 10px;font-size:11.5px;">📝 新建笔记</button>
           <button id="dirMkdirBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">＋ 新建文件夹</button>
           <button id="selectAllBtn" class="pill hidden" type="button" style="padding:3px 10px;font-size:11.5px;">全选文件</button>
         </div>
@@ -2608,7 +2716,7 @@
         <div class="set-group">
           <div id="sysStatusGrid" class="sys-grid">
             <button type="button" class="sys-tile" data-sys-key="laptop"><span class="sys-dot loading"></span><div class="sys-tile-main"><div class="sys-tile-title">💻 笔记本</div><div class="sys-tile-sub">检测中...</div></div></button>
-            <button type="button" class="sys-tile" data-sys-key="cloud_fs"><span class="sys-dot loading"></span><div class="sys-tile-main"><div class="sys-tile-title">☁️ 上海云盘</div><div class="sys-tile-sub">检测中...</div></div></button>
+            <button type="button" class="sys-tile" data-sys-key="cloud_fs"><span class="sys-dot loading"></span><div class="sys-tile-main"><div class="sys-tile-title">☁️ 云端网盘</div><div class="sys-tile-sub">检测中...</div></div></button>
             <button type="button" class="sys-tile" data-sys-key="qq_bot"><span class="sys-dot loading"></span><div class="sys-tile-main"><div class="sys-tile-title">🤖 QQ 机器人</div><div class="sys-tile-sub">检测中...</div></div></button>
             <button type="button" class="sys-tile" data-sys-key="tailscale"><span class="sys-dot loading"></span><div class="sys-tile-main"><div class="sys-tile-title">🔗 Tailscale</div><div class="sys-tile-sub">检测中...</div></div></button>
           </div>
@@ -2678,12 +2786,12 @@
         </div>
 
         <!-- 4. 云端服务 -->
-        <div class="section-title">☁️ 云端服务（上海 200M）</div>
+        <div class="section-title">☁️ 云端服务（云端 24h）</div>
         <div class="set-group">
           <div class="set-row" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <div class="set-row-main">
-                <div class="set-row-title">上海云盘存储空间</div>
+                <div class="set-row-title">云端网盘存储空间</div>
                 <div id="cloudDriveCapSub" class="set-row-sub">检测中...</div>
               </div>
               <button id="openCloudFromSettingsBtn" class="pill" type="button">📂 打开</button>
@@ -2709,7 +2817,7 @@
           <div class="set-row" style="flex-direction:column;align-items:stretch;">
             <div style="font-size:12px;color:var(--sub);margin-bottom:6px;font-weight:600;">发 QQ 通道模式</div>
             <div class="seg-theme" id="llbotModeSeg" style="background:var(--card);">
-              <button type="button" data-llbot-mode="cloud">☁️ 上海云端</button>
+              <button type="button" data-llbot-mode="cloud">☁️ 云端</button>
               <button type="button" data-llbot-mode="local">💻 笔记本本地</button>
             </div>
             <div id="llbotStatusSub" class="set-row-sub" style="margin-top:6px;white-space:normal;">正在检测连通性...</div>
@@ -2938,10 +3046,42 @@
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;">
         <div id="fileActionSub" style="font-size:12px;color:var(--sub);margin-bottom:2px;word-break:break-all;"></div>
+        <button id="actPinHomeBtn" class="sheet-action-btn" type="button"><span id="actPinHomeText">📌 置顶到首页快捷入口</span><span style="color:var(--muted);">›</span></button>
         <button id="actRenameBtn" class="sheet-action-btn" type="button"><span>✏️ 重命名</span><span style="color:var(--muted);">›</span></button>
         <button id="actMoveBtn" class="sheet-action-btn" type="button"><span>📂 移动到其他文件夹</span><span style="color:var(--muted);">›</span></button>
-        <button id="actTransferBtn" class="sheet-action-btn" type="button"><span id="actTransferText">☁️ 备份到上海云盘（24h）</span><span style="color:var(--muted);">›</span></button>
+        <button id="actTransferBtn" class="sheet-action-btn" type="button"><span id="actTransferText">☁️ 备份到云端网盘（24h）</span><span style="color:var(--muted);">›</span></button>
         <button id="actDeleteBtn" class="sheet-action-btn danger" type="button"><span id="actDeleteText">🗑️ 删除（移入回收站）</span><span>›</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建笔记圆角弹窗 -->
+  <div id="newNoteMask" class="modal-mask" style="z-index:78;">
+    <div class="modal" style="max-width:420px;">
+      <div class="modal-head">
+        <div class="modal-title">📝 新建笔记 / 文本文件</div>
+        <button id="closeNewNoteBtn" class="btn" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <form id="newNoteForm" style="display:flex;flex-direction:column;gap:10px;">
+          <div id="newNoteDirHint" style="font-size:12px;color:var(--sub);word-break:break-all;">--</div>
+          <input id="newNoteNameInput" type="text" placeholder="文件名（如 随手记.md）" maxlength="100"
+            style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;outline:none;" />
+          <div style="display:flex;gap:6px;flex-wrap:wrap;" id="newNoteExtChips">
+            <button class="pill active" type="button" data-note-ext=".md" style="padding:3px 9px;font-size:11.5px;">.md 笔记</button>
+            <button class="pill" type="button" data-note-ext=".txt" style="padding:3px 9px;font-size:11.5px;">.txt 文本</button>
+            <button class="pill" type="button" data-note-ext=".py" style="padding:3px 9px;font-size:11.5px;">.py 代码</button>
+            <button class="pill" type="button" data-note-ext=".json" style="padding:3px 9px;font-size:11.5px;">.json</button>
+            <button class="pill" type="button" data-note-ext=".csv" style="padding:3px 9px;font-size:11.5px;">.csv</button>
+          </div>
+          <textarea id="newNoteContentInput" rows="5" placeholder="可选：直接写几行初始正文..."
+            style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:13.5px;line-height:1.55;resize:vertical;outline:none;font-family:inherit;"></textarea>
+          <div id="newNoteErr" style="font-size:12px;color:var(--danger);min-height:16px;"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button id="cancelNewNoteBtn" class="btn" type="button">取消</button>
+            <button id="submitNewNoteBtn" class="btn primary" type="submit">创建并打开</button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
@@ -3148,10 +3288,12 @@
       directMode: "gateway",
       directLabel: "",
       directLastProbe: 0,
+      noteEditDirty: false,
       items: [],
       sort: "name",
       order: "asc",
       viewMode: "list",       // "list" | "grid"
+      gridTimeline: safeGetStore("pcfileweb_grid_timeline", "0") === "1",
       manualViewChoice: null, // null -> auto grid for photo folders
       selectMode: false,
       selectedMap: new Map(), // path -> item
@@ -3420,7 +3562,7 @@
       const s = String(p);
       if (/^cloud:\/\//i.test(s)) {
         const rel = s.slice(8).replace(/^\/+|\/+$/g, "");
-        return rel ? `☁️ 上海云盘/${rel}` : "☁️ 云端空间 (24h)";
+        return rel ? `☁️ 云端网盘/${rel}` : "☁️ 云端空间 (24h)";
       }
       const parts = s.replace(/[\\\/]+$/, "").split(/[\\\/]/).filter(Boolean);
       if (parts.length <= 2) return s;
@@ -3614,7 +3756,7 @@
       try {
         const s = await api("/api/pc-status");
         setOnlineState(true);
-        if ($("pcHostTitle")) $("pcHostTitle").textContent = s.standby_mode ? "☁️ 上海云主机" : "🖥️ 主机状态";
+        if ($("pcHostTitle")) $("pcHostTitle").textContent = s.standby_mode ? "☁️ 云主机" : "🖥️ 主机状态";
         if (typeof s.uptime_seconds === "number") {
           $("pcUptimeText").textContent = fmtUptime(s.uptime_seconds);
         }
@@ -3712,9 +3854,13 @@
 
     function syncDirMkdirBtn() {
       const btn = $("dirMkdirBtn");
-      if (!btn) return;
       const show = Boolean(state.currentPath) && !state.isSearchMode && !state.selectMode;
-      btn.classList.toggle("hidden", !show);
+      if (btn) btn.classList.toggle("hidden", !show);
+      const nbtn = $("dirNewNoteBtn");
+      if (nbtn) {
+        const isCloud = /^cloud:\/\//i.test(state.currentPath || "");
+        nbtn.classList.toggle("hidden", !(show && !isCloud && !state.standbyMode));
+      }
     }
 
     function exitSelectMode() {
@@ -3760,10 +3906,16 @@
       const isGrid = state.viewMode === "grid";
       $("viewToggleBtn").textContent = isGrid ? "⊞ 网格中" : "⊞ 网格";
       $("viewToggleBtn").classList.toggle("active", isGrid);
+      const tb = $("timelineToggleBtn");
+      if (tb) {
+        tb.classList.toggle("hidden", !isGrid);
+        tb.classList.toggle("active", state.gridTimeline);
+        tb.textContent = state.gridTimeline ? "📅 按月中" : "📅 按月";
+      }
     }
 
     function renderShortcutsGrid() {
-      const qIcons = { "桌面": "🖥️", "AI 工作区": "🤖", "下载": "⬇️", "文档": "📚" };
+      const qIcons = { "桌面": "🖥️", "下载": "⬇️", "文档": "📚" };
       const editing = state.editingShortcuts;
       const btn = $("editShortcutsBtn");
       if (btn) {
@@ -3772,16 +3924,23 @@
       }
       const list = state.favorites || [];
       let html = list.map((d, i) => {
+        const isFile = Boolean(d.is_file);
+        const ico = isFile ? iconFor({ is_dir: false, kind: d.kind || "other", ext: d.ext || "" }) : (qIcons[d.name] || "⭐");
         const ops = editing ? `
           <div class="sc-edit-ops">
             ${i > 0 ? `<button class="sc-act-btn" type="button" data-sc-act="move_up" data-sc-path="${esc(d.path)}" title="前移">↑</button>` : ""}
             ${i < list.length - 1 ? `<button class="sc-act-btn" type="button" data-sc-act="move_down" data-sc-path="${esc(d.path)}" title="后移">↓</button>` : ""}
             <button class="sc-act-btn del" type="button" data-sc-act="remove" data-sc-path="${esc(d.path)}" title="移除">✕</button>
-          </div>` : "";
+          </div>` : (isFile ? `<span class="quick-pin-tag">📌 文件</span>` : "");
+        const openAttr = editing
+          ? ""
+          : (isFile
+            ? `data-open-pinned-file="${esc(d.path)}" data-pf-name="${esc(d.name)}" data-pf-kind="${esc(d.kind || "other")}" data-pf-ext="${esc(d.ext || "")}" data-pf-size="${Number(d.size || 0)}"`
+            : `data-open-dir="${esc(d.path)}"`);
         return `
-          <div class="quick-card${editing ? " editing" : ""}" ${editing ? "" : `data-open-dir="${esc(d.path)}"`} data-sc-card="${esc(d.path)}" data-sc-name="${esc(d.name)}" title="${esc(d.path)}">
+          <div class="quick-card${editing ? " editing" : ""}" style="position:relative;" ${openAttr} data-sc-card="${esc(d.path)}" data-sc-name="${esc(d.name)}" title="${esc(d.path)}">
             ${ops}
-            <div class="quick-icon">${qIcons[d.name] || "⭐"}</div>
+            <div class="quick-icon">${ico}</div>
             <div class="quick-name">${esc(d.name)}</div>
             <div class="quick-path">${esc(foldPath(d.path))}</div>
           </div>`;
@@ -3802,7 +3961,7 @@
         const letter = (d.path || "").slice(0, 2);
         if (letter) scopes.push({ id: d.path, label: `${letter} 盘` });
       });
-      scopes.push({ id: "cloud://", label: "☁️ 上海云盘" });
+      scopes.push({ id: "cloud://", label: "☁️ 云端网盘" });
       scopes.push({ id: "all", label: "全部硬盘" });
       if (!scopes.some((s) => s.id === state.globalScope)) state.globalScope = "quick";
       const curLabel = scopes.find((s) => s.id === state.globalScope)?.label || "常用目录";
@@ -4051,7 +4210,7 @@
         : state.globalScope === "all"
           ? "全部硬盘"
           : state.globalScope === "cloud://"
-            ? "上海云盘"
+            ? "云端网盘"
             : `${state.globalScope.slice(0, 2)}盘`;
       $("breadcrumbs").innerHTML = `
         <button class="crumb" data-go-home="1" type="button">🏠 首页</button>
@@ -4362,43 +4521,66 @@
           </div>`).join("") + `</div>`;
       }
 
-      if (files.length) {
-        html += `<div class="media-grid">` + files.map(({ it, idx }) => {
-          const isSel = state.selectedMap.has(it.path);
-          const checkHtml = state.selectMode
-            ? `<span class="tile-check${isSel ? " checked" : ""}">${isSel ? "✓" : ""}</span>`
-            : "";
-
-          const isLast = state.lastActivePath === it.path;
-          if (it.kind === "image") {
-            const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240`;
-            return `
-              <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
-                <img data-thumb-src="${thumbUrl}" alt="${esc(it.name)}" />
-                <div class="tile-badge">${esc(it.name)}</div>
-                ${checkHtml}
-              </div>`;
-          }
-          if (it.kind === "video" && !String(it.path || "").startsWith("cloud://")) {
-            const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240`;
-            return `
-              <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
-                <img data-thumb-src="${thumbUrl}" data-vid-fallback="1" alt="${esc(it.name)}" />
-                <span class="vid-grid-badge">▶ ${fmtSize(it.size)}</span>
-                <div class="tile-badge">${esc(it.name)}</div>
-                ${checkHtml}
-              </div>`;
-          }
+      const renderTile = ({ it, idx }) => {
+        const isSel = state.selectedMap.has(it.path);
+        const checkHtml = state.selectMode
+          ? `<span class="tile-check${isSel ? " checked" : ""}">${isSel ? "✓" : ""}</span>`
+          : "";
+        const isLast = state.lastActivePath === it.path;
+        if (it.kind === "image") {
+          const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240`;
           return `
             <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
-              <div class="grid-file-tile">
-                <div class="gf-ico">${iconFor(it)}</div>
-                <div class="gf-name">${esc(it.name)}</div>
-                <div style="font-size:10px;color:var(--sub);">${fmtSize(it.size)}</div>
-              </div>
+              <img data-thumb-src="${thumbUrl}" alt="${esc(it.name)}" />
+              <div class="tile-badge">${esc(it.name)}</div>
               ${checkHtml}
             </div>`;
-        }).join("") + `</div>`;
+        }
+        if (it.kind === "video" && !String(it.path || "").startsWith("cloud://")) {
+          const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240`;
+          return `
+            <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
+              <img data-thumb-src="${thumbUrl}" data-vid-fallback="1" alt="${esc(it.name)}" />
+              <span class="vid-grid-badge">▶ ${fmtSize(it.size)}</span>
+              <div class="tile-badge">${esc(it.name)}</div>
+              ${checkHtml}
+            </div>`;
+        }
+        return `
+          <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
+            <div class="grid-file-tile">
+              <div class="gf-ico">${iconFor(it)}</div>
+              <div class="gf-name">${esc(it.name)}</div>
+              <div style="font-size:10px;color:var(--sub);">${fmtSize(it.size)}</div>
+            </div>
+            ${checkHtml}
+          </div>`;
+      };
+
+      if (files.length) {
+        if (state.gridTimeline) {
+          const groups = new Map();
+          files.forEach((entry) => {
+            const ts = Number(entry.it.mtime || 0);
+            let key = "0000-00", label = "未知日期";
+            if (ts > 0) {
+              const dt = new Date(ts * 1000);
+              const y = dt.getFullYear();
+              const m = String(dt.getMonth() + 1).padStart(2, "0");
+              key = `${y}-${m}`;
+              label = `${y}年${m}月`;
+            }
+            if (!groups.has(key)) groups.set(key, { key, label, items: [] });
+            groups.get(key).items.push(entry);
+          });
+          const sortedGroups = Array.from(groups.values()).sort((a, b) => b.key.localeCompare(a.key));
+          html += sortedGroups.map((g) => `
+            <div class="timeline-head"><span>📅 ${esc(g.label)}</span><span>${g.items.length} 项</span></div>
+            <div class="media-grid">${g.items.map(renderTile).join("")}</div>
+          `).join("");
+        } else {
+          html += `<div class="media-grid">${files.map(renderTile).join("")}</div>`;
+        }
       }
 
       $("contentArea").innerHTML = html;
@@ -4828,23 +5010,341 @@
         body.innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>正在读取文档内容...</div>`;
         try {
           const d = await api(`/api/preview-text?path=${encodeURIComponent(item.path)}`);
+          let curText = d.content || "";
           const ext = (item.ext || "").toLowerCase();
-          if (ext === ".md" || ext === ".markdown" || ext === ".csv") {
-            const isCsv = ext === ".csv";
-            let prettyMode = true;
-            const renderRich = () => {
+          const isCloud = /^cloud:\/\//i.test(item.path || "");
+          const canEdit = item.kind === "text" && !isCloud && !state.standbyMode;
+          const isRich = ext === ".md" || ext === ".markdown" || ext === ".csv";
+          const isCsv = ext === ".csv";
+          let prettyMode = isRich;
+          let editMode = false;
+          let findOpen = false;
+          let findQuery = "";
+          let findMarks = [];
+          let findIdx = -1;
+          state.noteEditDirty = false;
+
+          const clearDocHighlights = (container) => {
+            if (!container) return;
+            container.querySelectorAll("mark.doc-hl").forEach((m) => {
+              m.replaceWith(document.createTextNode(m.textContent || ""));
+            });
+            container.normalize();
+            findMarks = [];
+            findIdx = -1;
+          };
+
+          const runDocFind = (q) => {
+            findQuery = (q || "").trim();
+            const wrap = $("previewDocContent");
+            const cntEl = $("docFindCount");
+            if (!wrap) return;
+            clearDocHighlights(wrap);
+            if (!findQuery) {
+              if (cntEl) cntEl.textContent = "0/0";
+              return;
+            }
+            const lowQ = findQuery.toLowerCase();
+            const walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT);
+            const textNodes = [];
+            let n;
+            while ((n = walker.nextNode())) {
+              if (n.nodeValue && n.nodeValue.toLowerCase().includes(lowQ)) textNodes.push(n);
+            }
+            const marks = [];
+            const maxHits = 300;
+            for (const tn of textNodes) {
+              if (marks.length >= maxHits) break;
+              const txt = tn.nodeValue;
+              const lowTxt = txt.toLowerCase();
+              const frag = document.createDocumentFragment();
+              let pos = 0;
+              while (marks.length < maxHits) {
+                const idx = lowTxt.indexOf(lowQ, pos);
+                if (idx < 0) break;
+                if (idx > pos) frag.appendChild(document.createTextNode(txt.slice(pos, idx)));
+                const mk = document.createElement("mark");
+                mk.className = "doc-hl";
+                mk.textContent = txt.slice(idx, idx + findQuery.length);
+                frag.appendChild(mk);
+                marks.push(mk);
+                pos = idx + findQuery.length;
+              }
+              if (pos < txt.length) frag.appendChild(document.createTextNode(txt.slice(pos)));
+              tn.parentNode.replaceChild(frag, tn);
+            }
+            findMarks = marks;
+            if (marks.length) {
+              findIdx = 0;
+              marks[0].classList.add("cur");
+              marks[0].scrollIntoView({ behavior: "smooth", block: "center" });
+              if (cntEl) cntEl.textContent = `1/${marks.length}${marks.length >= maxHits ? "+" : ""}`;
+            } else {
+              if (cntEl) cntEl.textContent = "0/0";
+            }
+          };
+
+          const jumpDocFind = (delta) => {
+            if (!findMarks.length) return;
+            if (findIdx >= 0 && findMarks[findIdx]) findMarks[findIdx].classList.remove("cur");
+            findIdx = (findIdx + delta + findMarks.length) % findMarks.length;
+            findMarks[findIdx].classList.add("cur");
+            findMarks[findIdx].scrollIntoView({ behavior: "smooth", block: "center" });
+            if ($("docFindCount")) $("docFindCount").textContent = `${findIdx + 1}/${findMarks.length}`;
+          };
+
+          const renderTextView = () => {
+            if (editMode) {
+              state.noteEditDirty = false;
               body.innerHTML =
                 `<div class="preview-mode-bar">` +
-                `<span>${isCsv ? "📊 表格视图" : "📝 Markdown 排版视图"}</span>` +
-                `<button id="togglePreviewFmtBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">${prettyMode ? "切换原文" : (isCsv ? "切换表格" : "切换排版")}</button>` +
-                `</div>` +
-                (prettyMode ? (isCsv ? renderCsvTable(d.content) : renderMarkdownSafe(d.content)) : `<pre>${esc(d.content)}</pre>`);
-              $("togglePreviewFmtBtn").onclick = () => { prettyMode = !prettyMode; renderRich(); };
-            };
-            renderRich();
+                `<span>✏️ 编辑模式（UTF-8）</span>` +
+                `<div style="display:flex;gap:6px;">` +
+                `<button id="cancelNoteEditBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">取消</button>` +
+                `<button id="saveNoteEditBtn" class="btn primary" type="button" style="padding:4px 12px;font-size:12px;">💾 保存</button>` +
+                `</div></div>` +
+                `<textarea id="noteEditorTa" class="note-editor-ta" spellcheck="false"></textarea>`;
+              $("noteEditorTa").value = curText;
+              $("noteEditorTa").oninput = () => { state.noteEditDirty = $("noteEditorTa").value !== curText; };
+              $("cancelNoteEditBtn").onclick = () => {
+                if (state.noteEditDirty && !confirm("当前文档还有未保存的修改，确定放弃修改吗？")) return;
+                state.noteEditDirty = false;
+                editMode = false;
+                renderTextView();
+              };
+              $("saveNoteEditBtn").onclick = async () => {
+                const nextVal = $("noteEditorTa").value;
+                const sbtn = $("saveNoteEditBtn");
+                sbtn.disabled = true;
+                sbtn.textContent = "保存中...";
+                try {
+                  await api("/api/save-text", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ path: item.path, content: nextVal }),
+                  });
+                  curText = nextVal;
+                  state.noteEditDirty = false;
+                  editMode = false;
+                  showToast("✅ 已保存到电脑磁盘");
+                  renderTextView();
+                  refreshActivityBadge();
+                } catch (err) {
+                  showToast(`❌ ${err.message}`, 3200);
+                  sbtn.disabled = false;
+                  sbtn.textContent = "💾 保存";
+                }
+              };
+              return;
+            }
+            const label = isRich ? (isCsv ? "📊 表格视图" : "📝 Markdown 排版视图") : (ext === ".docx" ? "📘 Word 纯文本预览" : "📄 文本预览");
+            const fmtBtn = isRich
+              ? `<button id="togglePreviewFmtBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">${prettyMode ? "切换原文" : (isCsv ? "切换表格" : "切换排版")}</button>`
+              : "";
+            const findBtn = `<button id="toggleDocFindBtn" class="pill${findOpen ? " active" : ""}" type="button" style="padding:3px 10px;font-size:11.5px;">🔎 找词</button>`;
+            const editBtn = canEdit
+              ? `<button id="enterNoteEditBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">✏️ 编辑</button>`
+              : "";
+            const findBarHtml = findOpen
+              ? `<div class="doc-find-bar">` +
+                `<input id="docFindInput" type="search" placeholder="页内搜索关键词..." value="${esc(findQuery)}" />` +
+                `<span id="docFindCount" style="font-size:11.5px;color:var(--sub);flex-shrink:0;">0/0</span>` +
+                `<button id="docFindPrevBtn" class="pill" type="button" style="padding:2px 8px;font-size:12px;">↑</button>` +
+                `<button id="docFindNextBtn" class="pill" type="button" style="padding:2px 8px;font-size:12px;">↓</button>` +
+                `<button id="docFindCloseBtn" class="pill" type="button" style="padding:2px 8px;font-size:12px;">✕</button>` +
+                `</div>`
+              : "";
+            const docInner = isRich && prettyMode ? (isCsv ? renderCsvTable(curText) : renderMarkdownSafe(curText)) : `<pre>${esc(curText)}</pre>`;
+            body.innerHTML =
+              `<div class="preview-mode-bar"><span>${label}</span><div style="display:flex;gap:6px;">${findBtn}${fmtBtn}${editBtn}</div></div>` +
+              findBarHtml +
+              `<div id="previewDocContent">${docInner}</div>`;
+            if ($("togglePreviewFmtBtn")) $("togglePreviewFmtBtn").onclick = () => { prettyMode = !prettyMode; renderTextView(); };
+            if ($("enterNoteEditBtn")) $("enterNoteEditBtn").onclick = () => { findOpen = false; editMode = true; renderTextView(); };
+            if ($("toggleDocFindBtn")) {
+              $("toggleDocFindBtn").onclick = () => {
+                findOpen = !findOpen;
+                if (!findOpen) findQuery = "";
+                renderTextView();
+                if (findOpen && $("docFindInput")) $("docFindInput").focus();
+              };
+            }
+            if (findOpen && $("docFindInput")) {
+              $("docFindInput").oninput = () => runDocFind($("docFindInput").value);
+              $("docFindInput").onkeydown = (ev) => {
+                if (ev.key === "Enter") { ev.preventDefault(); jumpDocFind(ev.shiftKey ? -1 : 1); }
+              };
+              $("docFindPrevBtn").onclick = () => jumpDocFind(-1);
+              $("docFindNextBtn").onclick = () => jumpDocFind(1);
+              $("docFindCloseBtn").onclick = () => { findOpen = false; findQuery = ""; renderTextView(); };
+              if (findQuery) runDocFind(findQuery);
+            }
+          };
+          renderTextView();
+        } catch (e) {
+          body.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+        }
+      } else if ((item.ext || "").toLowerCase() === ".xlsx") {
+        body.innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>📊 正在解析 Excel 工作表...</div>`;
+        try {
+          const x = await api(`/api/preview-xlsx?path=${encodeURIComponent(item.path)}`);
+          const sheets = x.sheets || [];
+          if (!sheets.length) {
+            body.innerHTML = `<div class="empty">这个 Excel 表格里没有可展示的数据</div>`;
           } else {
-            body.innerHTML = `<pre>${esc(d.content)}</pre>`;
+            let curSheet = 0;
+            const renderXlsxSheet = () => {
+              const sh = sheets[curSheet] || sheets[0];
+              const rows = sh.rows || [];
+              const tabsHtml = sheets.length > 1
+                ? `<div class="xlsx-tabs">` + sheets.map((s, idx) =>
+                    `<button class="pill${idx === curSheet ? " active" : ""}" type="button" data-xlsx-tab="${idx}" style="flex-shrink:0;padding:4px 10px;font-size:12px;">${esc(s.name)}</button>`
+                  ).join("") + `</div>`
+                : "";
+              let tblHtml = `<div class="empty">当前工作表「${esc(sh.name)}」为空</div>`;
+              if (rows.length) {
+                const head = rows[0];
+                const bodyRows = rows.slice(1);
+                const thHtml = head.map((c) => `<th>${esc(c)}</th>`).join("");
+                const trHtml = bodyRows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
+                const truncTip = sh.truncated ? `<div style="padding:8px 10px;font-size:11.5px;color:var(--sub);">仅展示前 300 行（原表共 ${sh.total_rows} 行，完整内容请下载查看）</div>` : "";
+                tblHtml = `<div class="csv-wrap"><table class="csv-table"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table>${truncTip}</div>`;
+              }
+              body.innerHTML =
+                `<div class="preview-mode-bar"><span>📊 Excel 预览 · ${esc(sh.name)}（${sh.total_rows} 行）</span><span>${sheets.length} 个工作表</span></div>` +
+                tabsHtml + tblHtml;
+              body.querySelectorAll("[data-xlsx-tab]").forEach((btn) => {
+                btn.onclick = () => { curSheet = Number(btn.getAttribute("data-xlsx-tab")); renderXlsxSheet(); };
+              });
+            };
+            renderXlsxSheet();
           }
+        } catch (e) {
+          body.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+        }
+      } else if ((item.ext || "").toLowerCase() === ".zip" && !/^cloud:\/\//i.test(item.path || "") && !state.standbyMode) {
+        body.innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>📦 正在读取压缩包目录...</div>`;
+        try {
+          const z = await api(`/api/zip-list?path=${encodeURIComponent(item.path)}`);
+          const renderZipList = () => {
+            const rowsHtml = (z.entries || []).map((en, i) => {
+              const canView = en.kind === "text" || en.kind === "image";
+              const dlHref = `/api/zip-entry?path=${encodeURIComponent(item.path)}&member=${encodeURIComponent(en.member)}&download=1`;
+              return `
+                <div class="zip-entry-row">
+                  <div class="zip-entry-main" data-zip-idx="${i}" data-zip-view="${canView ? "1" : "0"}">
+                    <span style="font-size:18px;flex-shrink:0;">${iconFor({ is_dir: false, kind: en.kind, ext: en.ext })}</span>
+                    <div style="min-width:0;flex:1;">
+                      <div class="zip-entry-name">${esc(en.display)}</div>
+                      <div class="zip-entry-sub">${fmtSize(en.size)}${canView ? " · 点此预览" : ""}</div>
+                    </div>
+                  </div>
+                  <div class="zip-entry-btns">
+                    <button class="pill" type="button" data-zip-dl-idx="${i}" data-zip-dl-href="${dlHref}" style="padding:4px 8px;font-size:11.5px;">↓ 单下</button>
+                    <button class="pill" type="button" data-zip-extract-idx="${i}" style="padding:4px 8px;font-size:11.5px;">📤 提取</button>
+                  </div>
+                </div>`;
+            }).join("");
+            body.innerHTML =
+              `<div class="preview-mode-bar">` +
+              `<span>📦 共 ${z.file_count} 个文件 · 解压约 ${fmtSize(z.total_uncompressed)}${z.truncated ? "（仅列前 500 项）" : ""}</span>` +
+              `<button id="zipExtractAllBtn" class="btn primary" type="button" style="padding:4px 11px;font-size:12px;">📂 解压全部到当前目录</button>` +
+              `</div>` +
+              (rowsHtml ? `<div class="zip-entry-list">${rowsHtml}</div>` : `<div class="empty">这个压缩包里没有文件</div>`);
+
+            if ($("zipExtractAllBtn")) {
+              $("zipExtractAllBtn").onclick = async () => {
+                const btn = $("zipExtractAllBtn");
+                btn.disabled = true;
+                btn.textContent = "解压中...";
+                try {
+                  const res = await api("/api/zip-extract", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ path: item.path, member: "" }),
+                  });
+                  showToast(`✅ 已解压 ${res.count} 个文件到「${res.name}」`, 3000);
+                  refreshActivityBadge();
+                  if (state.currentPath) openDir(state.currentPath);
+                } catch (err) {
+                  showToast(`❌ ${err.message}`, 3200);
+                } finally {
+                  btn.disabled = false;
+                  btn.textContent = "📂 解压全部到当前目录";
+                }
+              };
+            }
+            body.querySelectorAll("[data-zip-dl-idx]").forEach((btn) => {
+              btn.onclick = (ev) => {
+                ev.stopPropagation();
+                const en = z.entries[Number(btn.getAttribute("data-zip-dl-idx"))];
+                if (!en) return;
+                startSmartDownload({
+                  url: btn.getAttribute("data-zip-dl-href"),
+                  name: en.name,
+                  size: en.size,
+                  kind: en.kind,
+                  zipPath: item.path,
+                  zipMember: en.member,
+                });
+              };
+            });
+            body.querySelectorAll("[data-zip-extract-idx]").forEach((btn) => {
+              btn.onclick = async (ev) => {
+                ev.stopPropagation();
+                const en = z.entries[Number(btn.getAttribute("data-zip-extract-idx"))];
+                if (!en) return;
+                btn.disabled = true;
+                btn.textContent = "提取中...";
+                try {
+                  const res = await api("/api/zip-extract", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ path: item.path, member: en.member }),
+                  });
+                  showToast(`✅ 已提取「${res.name}」到当前目录`, 2600);
+                  refreshActivityBadge();
+                  if (state.currentPath) openDir(state.currentPath);
+                } catch (err) {
+                  showToast(`❌ ${err.message}`, 3000);
+                } finally {
+                  btn.disabled = false;
+                  btn.textContent = "📤 提取";
+                }
+              };
+            });
+            body.querySelectorAll("[data-zip-idx]").forEach((row) => {
+              row.onclick = async () => {
+                const en = z.entries[Number(row.getAttribute("data-zip-idx"))];
+                if (!en) return;
+                if (en.kind === "image") {
+                  const src = `/api/zip-entry?path=${encodeURIComponent(item.path)}&member=${encodeURIComponent(en.member)}&download=0`;
+                  body.innerHTML =
+                    `<div class="preview-mode-bar"><button id="zipBackBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">← 返回压缩包目录</button><span>${esc(en.name)}</span></div>` +
+                    `<div style="text-align:center;"><img src="${src}" alt="${esc(en.name)}" style="max-width:100%;max-height:62vh;border-radius:10px;object-fit:contain;" /></div>`;
+                  $("zipBackBtn").onclick = renderZipList;
+                } else if (en.kind === "text") {
+                  body.innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>读取内部文本...</div>`;
+                  try {
+                    const td = await api(`/api/zip-entry-text?path=${encodeURIComponent(item.path)}&member=${encodeURIComponent(en.member)}`);
+                    const rendered = (td.ext === ".md" || td.ext === ".markdown")
+                      ? renderMarkdownSafe(td.content)
+                      : (td.ext === ".csv" ? renderCsvTable(td.content) : `<pre>${esc(td.content)}</pre>`);
+                    body.innerHTML =
+                      `<div class="preview-mode-bar"><button id="zipBackBtn" class="pill" type="button" style="padding:3px 10px;font-size:11.5px;">← 返回压缩包目录</button><span>${esc(td.name)}</span></div>` +
+                      rendered;
+                    $("zipBackBtn").onclick = renderZipList;
+                  } catch (err) {
+                    showToast(`❌ ${err.message}`);
+                    renderZipList();
+                  }
+                } else {
+                  showToast("点击右侧「↓ 单下」可直接下载该文件，或点「📤 提取」解压到电脑", 2400);
+                }
+              };
+            });
+          };
+          renderZipList();
         } catch (e) {
           body.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
         }
@@ -4859,6 +5359,8 @@
     }
 
     function closeModalPreview() {
+      if (state.noteEditDirty && !confirm("当前文档还有未保存的修改，确定放弃并关闭吗？")) return;
+      state.noteEditDirty = false;
       $("previewMask").classList.remove("show");
       $("previewBody").innerHTML = "";
       document.body.classList.remove("no-scroll");
@@ -4931,11 +5433,13 @@
     }
 
     async function _resolveDownloadTicket(opts, inlineImg = false) {
-      const canDirect = _canDirectTransfer(opts.filePath);
+      const canDirect = _canDirectTransfer(opts.filePath || opts.zipPath);
       try {
         const payload = opts.zipToken
           ? { zip_token: opts.zipToken }
-          : (opts.filePath ? { path: opts.filePath, inline: Boolean(inlineImg) } : null);
+          : (opts.zipPath && opts.zipMember
+            ? { zip_path: opts.zipPath, zip_member: opts.zipMember, inline: Boolean(inlineImg) }
+            : (opts.filePath ? { path: opts.filePath, inline: Boolean(inlineImg) } : null));
         if (!payload) return { url: opts.url, raw_url: opts.url, direct_url: "", direct_raw_url: "", direct: false };
         const r = await fetch("/api/dl-ticket", {
           method: "POST",
@@ -5461,8 +5965,16 @@
       $("fileActionTitle").textContent = single ? `🛠️ ${single.name}` : `🛠️ 批量操作（${items.length} 项）`;
       $("fileActionSub").textContent = single ? foldPath(single.path) : items.slice(0, 3).map((x) => x.name).join("、") + (items.length > 3 ? " 等" : "");
       $("actRenameBtn").classList.toggle("hidden", !single);
+      if ($("actPinHomeBtn")) {
+        const showPin = Boolean(single && !state.standbyMode);
+        $("actPinHomeBtn").classList.toggle("hidden", !showPin);
+        if (showPin) {
+          const pinned = isFavorited(single.path);
+          $("actPinHomeText").textContent = pinned ? "📌 取消首页置顶" : "📌 置顶到首页快捷入口";
+        }
+      }
       $("actTransferBtn").classList.toggle("hidden", !allFiles || state.standbyMode);
-      $("actTransferText").textContent = allCloud ? "💻 拉回到笔记本电脑（Tailscale 直传）" : "☁️ 备份到上海云盘（24h 在线）";
+      $("actTransferText").textContent = allCloud ? "💻 拉回到笔记本电脑（Tailscale 直传）" : "☁️ 备份到云端网盘（24h 在线）";
       $("actDeleteText").textContent = allCloud ? "🗑️ 永久删除云端文件" : "🗑️ 删除（安全移入 Windows 回收站）";
       $("fileActionMask").classList.add("show");
       document.body.classList.add("no-scroll");
@@ -5476,6 +5988,24 @@
     $("closeFileActionBtn").addEventListener("click", closeFileActionSheet);
     $("fileActionMask").addEventListener("click", (e) => {
       if (e.target === $("fileActionMask")) closeFileActionSheet();
+    });
+
+    $("actPinHomeBtn").addEventListener("click", async () => {
+      const item = _manageItems[0];
+      if (!item) return;
+      closeFileActionSheet();
+      try {
+        const res = await api("/api/favorites/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: item.path, name: item.name }),
+        });
+        state.favorites = res.favorites || [];
+        renderShortcutsGrid();
+        showToast(res.favorited ? `📌 已置顶「${item.name}」到首页` : `已取消置顶「${item.name}」`);
+      } catch (err) {
+        showToast(`❌ ${err.message}`, 3000);
+      }
     });
 
     $("actRenameBtn").addEventListener("click", () => {
@@ -5531,7 +6061,7 @@
       const allCloud = items.every((x) => String(x.path || "").startsWith("cloud://"));
       const isTransfer = mode === "transfer";
       $("moveTitle").textContent = isTransfer
-        ? (allCloud ? "💻 选择电脑保存目录" : "☁️ 选择上海云盘目录")
+        ? (allCloud ? "💻 选择电脑保存目录" : "☁️ 选择云端网盘目录")
         : "📂 选择目标文件夹";
       $("moveSub").textContent = `已选 ${items.length} 项：${items.slice(0, 2).map((x) => x.name).join("、")}${items.length > 2 ? " 等" : ""}`;
       $("moveCustomInput").value = "";
@@ -5545,9 +6075,9 @@
       };
 
       if (isTransfer && !allCloud) {
-        addTarget("☁️", "上海云盘根目录", "cloud://");
-        addTarget("😄", "上海云盘 / 表情包", "cloud://表情包");
-        addTarget("📨", "上海云盘 / QQ接收文件", "cloud://QQ接收文件");
+        addTarget("☁️", "云端网盘根目录", "cloud://");
+        addTarget("😄", "云端网盘 / 表情包", "cloud://表情包");
+        addTarget("📨", "云端网盘 / QQ接收文件", "cloud://QQ接收文件");
       } else if (isTransfer && allCloud) {
         if (state.uploadDir) addTarget("📥", `电脑默认上传目录（${foldPath(state.uploadDir)}）`, state.uploadDir);
         (state.favorites || []).forEach((f) => {
@@ -5560,7 +6090,7 @@
           addTarget("📁", `当前子文件夹：${d.name}`, d.path);
         });
         if (allCloud) {
-          addTarget("☁️", "上海云盘根目录", "cloud://");
+          addTarget("☁️", "云端网盘根目录", "cloud://");
           addTarget("😄", "表情包", "cloud://表情包");
           addTarget("📨", "QQ接收文件", "cloud://QQ接收文件");
         } else {
@@ -5748,6 +6278,75 @@
       renderContent(getDisplayedItems());
     });
 
+    if ($("timelineToggleBtn")) {
+      $("timelineToggleBtn").addEventListener("click", () => {
+        state.gridTimeline = !state.gridTimeline;
+        safeSetStore("pcfileweb_grid_timeline", state.gridTimeline ? "1" : "0");
+        updateViewToggleBtn();
+        renderContent(getDisplayedItems());
+      });
+    }
+
+    function closeNewNoteModal() {
+      $("newNoteMask").classList.remove("show");
+      document.body.classList.remove("no-scroll");
+    }
+
+    if ($("dirNewNoteBtn")) {
+      $("dirNewNoteBtn").addEventListener("click", () => {
+        if (!state.currentPath || /^cloud:\/\//i.test(state.currentPath)) return;
+        $("newNoteDirHint").textContent = `保存到：${foldPath(state.currentPath)}`;
+        $("newNoteNameInput").value = "随手记.md";
+        $("newNoteContentInput").value = "";
+        $("newNoteErr").textContent = "";
+        document.querySelectorAll("#newNoteExtChips [data-note-ext]").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-note-ext") === ".md");
+        });
+        $("newNoteMask").classList.add("show");
+        document.body.classList.add("no-scroll");
+        setTimeout(() => {
+          const inp = $("newNoteNameInput");
+          inp.focus();
+          inp.setSelectionRange(0, 3);
+        }, 60);
+      });
+      $("closeNewNoteBtn").addEventListener("click", closeNewNoteModal);
+      $("cancelNewNoteBtn").addEventListener("click", closeNewNoteModal);
+      $("newNoteMask").addEventListener("click", (e) => { if (e.target === $("newNoteMask")) closeNewNoteModal(); });
+      $("newNoteExtChips").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-note-ext]");
+        if (!b) return;
+        const ext = b.getAttribute("data-note-ext");
+        document.querySelectorAll("#newNoteExtChips [data-note-ext]").forEach((x) => x.classList.toggle("active", x === b));
+        const cur = ($("newNoteNameInput").value || "随手记").trim();
+        const stem = cur.replace(/\.[^.\\/]+$/, "") || "随手记";
+        $("newNoteNameInput").value = `${stem}${ext}`;
+      });
+      $("newNoteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = $("newNoteNameInput").value.trim();
+        if (!name) { $("newNoteErr").textContent = "请输入文件名"; return; }
+        const content = $("newNoteContentInput").value || (name.toLowerCase().endsWith(".md") ? `# ${name.replace(/\.[^.]+$/, "")}\n\n` : "");
+        $("newNoteErr").textContent = "";
+        $("submitNewNoteBtn").disabled = true;
+        try {
+          const res = await api("/api/new-file", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ parent_dir: state.currentPath, name, content }),
+          });
+          closeNewNoteModal();
+          showToast(`📝 已新建「${res.item.name}」`);
+          await openDir(state.currentPath);
+          openModalPreview(res.item);
+        } catch (err) {
+          $("newNoteErr").textContent = err.message;
+        } finally {
+          $("submitNewNoteBtn").disabled = false;
+        }
+      });
+    }
+
     $("selectModeBtn").addEventListener("click", () => {
       if (state.selectMode) {
         exitSelectMode();
@@ -5862,6 +6461,25 @@
 
       const homeEl = e.target.closest("[data-go-home]");
       if (homeEl) { loadHome(); return; }
+
+      const pinnedFileEl = e.target.closest("[data-open-pinned-file]");
+      if (pinnedFileEl) {
+        const fp = pinnedFileEl.getAttribute("data-open-pinned-file") || "";
+        const item = {
+          path: fp,
+          name: pinnedFileEl.getAttribute("data-pf-name") || fp.split(/[\\/]/).pop() || "文件",
+          kind: pinnedFileEl.getAttribute("data-pf-kind") || "other",
+          ext: pinnedFileEl.getAttribute("data-pf-ext") || "",
+          size: Number(pinnedFileEl.getAttribute("data-pf-size") || 0),
+          is_dir: false,
+        };
+        if (item.kind === "image") {
+          openLightbox([item], 0);
+        } else {
+          openModalPreview(item);
+        }
+        return;
+      }
 
       const dirEl = e.target.closest("[data-open-dir]");
       if (dirEl) { openDir(dirEl.getAttribute("data-open-dir")); return; }
@@ -6700,9 +7318,9 @@
         b.classList.toggle("active", b.getAttribute("data-llbot-mode") === mode);
       });
       const qqHint = (info.system_status && info.system_status.qq_bot && info.system_status.qq_bot.detail)
-        || (mode === "cloud" ? "请确认上海云端 LLBot 正向 WS (3001) 已开启" : "请确认电脑桌面 LLBot 已运行");
+        || (mode === "cloud" ? "请确认云端 LLBot 正向 WS (3001) 已开启" : "请确认电脑桌面 LLBot 已运行");
       $("llbotStatusSub").innerHTML = info.llbot_online
-        ? `<span style="color:var(--green);font-weight:600;">🟢 在线就绪</span> · ${mode === "cloud" ? "上海云端高速发 QQ 正常" : "笔记本本地发 QQ 正常"}`
+        ? `<span style="color:var(--green);font-weight:600;">🟢 在线就绪</span> · ${mode === "cloud" ? "云端高速发 QQ 正常" : "笔记本本地发 QQ 正常"}`
         : `<span style="color:var(--danger);font-weight:600;">🔴 异常</span> · ${esc(qqHint)}`;
 
       // 3.5 Tailscale 专网访问开关
@@ -6910,7 +7528,7 @@
         showToast(
           mode === "local"
             ? "💻 已切换到本地 LLBot（注意勿与云端同时登录同一小号）"
-            : "☁️ 已切换到上海云端 LLBot",
+            : "☁️ 已切换到云端 LLBot",
           2800
         );
         loadSettingsInfo(true);
@@ -7059,7 +7677,7 @@
         showToast("✅ 已恢复连接电脑硬盘！", 2000);
         probeDirectChannel(true, false);
       }
-          else showToast("💤 笔记本仍未开机，继续使用上海云盘", 2000);
+          else showToast("💤 笔记本仍未开机，继续使用云端网盘", 2000);
         } catch (e) {
           showToast(`检测失败：${e.message}`, 2000);
         }

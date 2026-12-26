@@ -280,10 +280,10 @@ def _record_activity(
         pass
 
 
-def _get_unified_shortcuts() -> list[dict[str, str]]:
+def _get_unified_shortcuts() -> list[dict[str, Any]]:
     raw_quick = list(CONFIG.get("quick_dirs", []))
     raw_favs = list(CONFIG.get("favorites", []))
-    merged: list[dict[str, str]] = []
+    merged: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in raw_quick + raw_favs:
         p_str = (item.get("path") or "").strip()
@@ -297,16 +297,31 @@ def _get_unified_shortcuts() -> list[dict[str, str]]:
                 continue
             seen.add(norm)
             leaf = rel.split("/")[-1] if rel else "云端空间"
-            merged.append({"name": (item.get("name") or leaf).strip(), "path": norm_cloud})
+            is_f = bool(item.get("is_file"))
+            rec: dict[str, Any] = {"name": (item.get("name") or leaf).strip(), "path": norm_cloud}
+            if is_f:
+                ext = Path(leaf).suffix.lower()
+                rec.update({"is_file": True, "ext": ext, "kind": _classify_ext(ext), "size": int(item.get("size") or 0)})
+            merged.append(rec)
             continue
         p = Path(p_str)
-        if not (p.exists() and p.is_dir()):
+        if not p.exists():
+            continue
+        if not (p.is_dir() or p.is_file()):
             continue
         norm = os.path.normcase(str(p))
         if norm in seen:
             continue
         seen.add(norm)
-        merged.append({"name": (item.get("name") or p.name or str(p)).strip(), "path": str(p)})
+        rec = {"name": (item.get("name") or p.name or str(p)).strip(), "path": str(p)}
+        if p.is_file():
+            ext = p.suffix.lower()
+            try:
+                fsize = int(p.stat().st_size)
+            except OSError:
+                fsize = 0
+            rec.update({"is_file": True, "ext": ext, "kind": _classify_ext(ext), "size": fsize})
+        merged.append(rec)
     return merged
 
 
@@ -1184,7 +1199,7 @@ app = FastAPI(title="PCFileWeb", docs_url=None, redoc_url=None, openapi_url=None
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
-DIRECT_CORS_PREFIXES = ("/api/lan-check", "/api/raw", "/api/upload", "/api/download-zip/")
+DIRECT_CORS_PREFIXES = ("/api/lan-check", "/api/raw", "/api/upload", "/api/download-zip/", "/api/zip-entry")
 
 
 def _is_rfc1918_ip(ip_str: str) -> bool:
@@ -1563,7 +1578,7 @@ async def _send_cloud_file_via_llbot(cloud_path: str, target_qq: int) -> tuple[s
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"无法连接上海云端 LLBot：{e}")
+        raise HTTPException(status_code=503, detail=f"无法连接云端 LLBot：{e}")
     parent_rel = "/".join(rel.split("/")[:-1])
     return fname, _cloud_uri(parent_rel)
 
@@ -1633,7 +1648,7 @@ async def _send_file_via_llbot(file_path: Path, target_qq: int) -> dict[str, Any
         raise
     except Exception as e:
         hint = (
-            "无法连接上海云端 LLBot（请确认云端 LLBot 正向 WS 3001 已启用、Token 一致且 Tailscale 在线）"
+            "无法连接云端 LLBot（请确认云端 LLBot 正向 WS 3001 已启用、Token 一致且 Tailscale 在线）"
             if remote
             else "无法连接本地 LLBot（请确认桌面 LLBot 正在运行且小号已登录）"
         )
@@ -2115,7 +2130,7 @@ async def api_settings_info(
             "laptop": {"ok": True, "label": "笔记本", "detail": f"网盘服务在线 · 已运行 {max(0, int((time.time() - SERVER_START_TS)//60))} 分"},
             "cloud_fs": {
                 "ok": bool(cloud_drive.get("online")),
-                "label": "上海云盘",
+                "label": "云端网盘",
                 "detail": f"24h 在线 · 已用 {cloud_drive.get('used_percent', 0)}%" if cloud_drive.get("online") else "cloud-fs (8091) 未响应",
             },
             "qq_bot": {"ok": qq_ok, "label": "QQ 机器人", "detail": qq_detail},
@@ -2437,16 +2452,26 @@ async def api_favorites_toggle(
     pcfileweb_session: str | None = Cookie(default=None),
 ) -> dict[str, Any]:
     _require_auth(pcfileweb_session)
+    is_file = False
+    fsize = 0
     if _is_cloud_path(req.path):
         rel = _cloud_rel(req.path)
         real_str = _cloud_uri(rel)
         default_label = rel.split("/")[-1] if rel else "云端空间"
+        if Path(default_label).suffix:
+            is_file = True
     else:
         real = _resolve_existing_path(req.path)
-        if not real.is_dir():
-            raise HTTPException(status_code=400, detail="只能收藏文件夹")
+        if not (real.is_dir() or real.is_file()):
+            raise HTTPException(status_code=400, detail="目标不存在或不支持收藏")
         real_str = str(real)
         default_label = real.name or real_str
+        is_file = real.is_file()
+        if is_file:
+            try:
+                fsize = int(real.stat().st_size)
+            except OSError:
+                fsize = 0
     real_norm = os.path.normcase(real_str)
     shortcuts = _get_unified_shortcuts()
     existed = any(os.path.normcase(f["path"]) == real_norm for f in shortcuts)
@@ -2455,8 +2480,12 @@ async def api_favorites_toggle(
         favorited = False
     else:
         label = req.name.strip() or default_label
-        shortcuts.insert(0, {"name": label, "path": real_str})
-        shortcuts = shortcuts[:16]
+        entry: dict[str, Any] = {"name": label, "path": real_str}
+        if is_file:
+            ext = Path(default_label).suffix.lower()
+            entry.update({"is_file": True, "ext": ext, "kind": _classify_ext(ext), "size": fsize})
+        shortcuts.insert(0, entry)
+        shortcuts = shortcuts[:20]
         favorited = True
     CONFIG["quick_dirs"] = shortcuts
     CONFIG["favorites"] = []
@@ -2477,14 +2506,18 @@ async def api_shortcuts_update(
         shortcuts = [dict(d) for d in DEFAULT_QUICK_DIRS if Path(d["path"]).exists()]
     elif action == "add":
         real = _resolve_existing_path(req.path)
-        if not real.is_dir():
-            raise HTTPException(status_code=400, detail="只能添加文件夹到快捷入口")
+        if not (real.is_dir() or real.is_file()):
+            raise HTTPException(status_code=400, detail="只能添加文件或文件夹到快捷入口")
         real_str = str(real)
         real_norm = os.path.normcase(real_str)
         shortcuts = [f for f in shortcuts if os.path.normcase(f["path"]) != real_norm]
         label = req.name.strip() or real.name or real_str
-        shortcuts.insert(0, {"name": label, "path": real_str})
-        shortcuts = shortcuts[:16]
+        entry: dict[str, Any] = {"name": label, "path": real_str}
+        if real.is_file():
+            ext = real.suffix.lower()
+            entry.update({"is_file": True, "ext": ext, "kind": _classify_ext(ext), "size": int(real.stat().st_size)})
+        shortcuts.insert(0, entry)
+        shortcuts = shortcuts[:20]
     else:
         target_norm = os.path.normcase((req.path or "").strip())
         idx = next((i for i, f in enumerate(shortcuts) if os.path.normcase(f["path"]) == target_norm), -1)
@@ -2772,6 +2805,159 @@ async def api_image_meta(
         raise HTTPException(status_code=500, detail=f"读取图片信息失败: {e}")
 
 
+def _xlsx_col_to_index(cell_ref: str) -> int:
+    idx = 0
+    for ch in cell_ref:
+        if "A" <= ch <= "Z":
+            idx = idx * 26 + (ord(ch) - 64)
+        elif "a" <= ch <= "z":
+            idx = idx * 26 + (ord(ch) - 96)
+        else:
+            break
+    return max(0, idx - 1)
+
+
+def _parse_xlsx_bytes(raw: bytes, max_sheets: int = 12, max_rows: int = 300, max_cols: int = 40) -> list[dict[str, Any]]:
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    ns_rel_attr = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    sheets_out: list[dict[str, Any]] = []
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        names_set = set(zf.namelist())
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in names_set:
+            try:
+                ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                for si in ss_root.findall(f"{ns_main}si"):
+                    shared_strings.append("".join(t.text or "" for t in si.iter(f"{ns_main}t")))
+            except Exception:
+                pass
+        sheet_specs: list[tuple[str, str]] = []
+        rels_map: dict[str, str] = {}
+        if "xl/_rels/workbook.xml.rels" in names_set:
+            try:
+                for rel in ET.fromstring(zf.read("xl/_rels/workbook.xml.rels")):
+                    rid = rel.attrib.get("Id") or ""
+                    tgt = (rel.attrib.get("Target") or "").lstrip("/")
+                    if rid and tgt:
+                        rels_map[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+            except Exception:
+                pass
+        if "xl/workbook.xml" in names_set:
+            try:
+                for sh in ET.fromstring(zf.read("xl/workbook.xml")).iter(f"{ns_main}sheet"):
+                    sname = sh.attrib.get("name") or f"Sheet{len(sheet_specs) + 1}"
+                    rid = sh.attrib.get(ns_rel_attr) or ""
+                    target = rels_map.get(rid, "")
+                    if target in names_set:
+                        sheet_specs.append((sname, target))
+            except Exception:
+                pass
+        if not sheet_specs:
+            ws_files = sorted(n for n in names_set if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            sheet_specs = [(f"Sheet{i + 1}", wf) for i, wf in enumerate(ws_files)]
+        for sname, ws_path in sheet_specs[:max_sheets]:
+            try:
+                ws_root = ET.fromstring(zf.read(ws_path))
+            except Exception:
+                continue
+            rows: list[list[str]] = []
+            total_rows = 0
+            for row_el in ws_root.iter(f"{ns_main}row"):
+                total_rows += 1
+                if len(rows) >= max_rows:
+                    continue
+                cur_row: list[str] = []
+                next_col = 0
+                for c_el in row_el.findall(f"{ns_main}c"):
+                    ref = c_el.attrib.get("r") or ""
+                    col_idx = _xlsx_col_to_index(ref) if ref else next_col
+                    next_col = col_idx + 1
+                    if col_idx >= max_cols:
+                        continue
+                    ctype = c_el.attrib.get("t") or ""
+                    val = ""
+                    if ctype == "s":
+                        v_el = c_el.find(f"{ns_main}v")
+                        if v_el is not None and v_el.text is not None:
+                            try:
+                                val = shared_strings[int(v_el.text.strip())]
+                            except Exception:
+                                val = v_el.text.strip()
+                    elif ctype == "inlineStr":
+                        is_el = c_el.find(f"{ns_main}is")
+                        if is_el is not None:
+                            val = "".join(t.text or "" for t in is_el.iter(f"{ns_main}t"))
+                    elif ctype == "b":
+                        v_el = c_el.find(f"{ns_main}v")
+                        val = "TRUE" if (v_el is not None and (v_el.text or "").strip() == "1") else "FALSE"
+                    else:
+                        v_el = c_el.find(f"{ns_main}v")
+                        if v_el is not None and v_el.text is not None:
+                            val = v_el.text
+                    while len(cur_row) <= col_idx:
+                        cur_row.append("")
+                    cur_row[col_idx] = val
+                if any(cell.strip() != "" for cell in cur_row):
+                    rows.append(cur_row)
+            max_w = max((len(r) for r in rows), default=0)
+            sheets_out.append({
+                "name": sname,
+                "rows": [r + [""] * (max_w - len(r)) for r in rows],
+                "total_rows": total_rows,
+                "truncated": total_rows > max_rows,
+            })
+    return sheets_out
+
+
+@app.get("/api/preview-xlsx")
+async def api_preview_xlsx(
+    path: str = Query(...),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    max_xlsx_bytes = 20 * 1024 * 1024
+    if _is_cloud_path(path):
+        rel = _cloud_rel(path)
+        fname = rel.split("/")[-1] or "sheet.xlsx"
+        if not fname.lower().endswith(".xlsx"):
+            raise HTTPException(status_code=400, detail="仅支持 .xlsx 表格在线预览")
+        base, tok = _cloud_fs_info()
+        headers = {"X-Cloud-Token": tok} if tok else {}
+        sess = await _get_http_session()
+        try:
+            async with sess.get(
+                f"{base}/api/raw",
+                params={"path": rel},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
+                if resp.status >= 400:
+                    raise HTTPException(status_code=resp.status, detail="读取云端 Excel 文件失败")
+                raw = await resp.read()
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"连接云端读取 Excel 失败：{e}")
+        if len(raw) > max_xlsx_bytes:
+            raise HTTPException(status_code=413, detail="Excel 文件超过 20MB，请点击下载查看")
+    else:
+        real = _resolve_existing_path(path)
+        if not real.is_file() or real.suffix.lower() != ".xlsx":
+            raise HTTPException(status_code=400, detail="仅支持 .xlsx 表格在线预览")
+        if real.stat().st_size > max_xlsx_bytes:
+            raise HTTPException(status_code=413, detail="Excel 文件超过 20MB，请点击下载查看")
+        fname = real.name
+        raw = await asyncio.to_thread(real.read_bytes)
+
+    try:
+        sheets = await asyncio.to_thread(_parse_xlsx_bytes, raw)
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="该文件不是有效的 .xlsx 格式（旧版 .xls 请下载查看）")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"解析 Excel 失败：{e}")
+    return {"ok": True, "name": fname, "sheets": sheets}
+
+
 @app.get("/api/preview-text")
 async def api_preview_text(
     path: str = Query(...),
@@ -2810,6 +2996,8 @@ async def api_preview_text(
 class DlTicketBody(BaseModel):
     path: str = ""
     zip_token: str = ""
+    zip_path: str = ""
+    zip_member: str = ""
     inline: bool = False
 
 
@@ -2857,6 +3045,45 @@ async def api_dl_ticket(
             "expires": time.time() + ttl,
         }
         return {"ok": True, "url": f"/dl/{tok}", "raw_url": raw_url, "token": tok}
+    if body.zip_path and body.zip_member:
+        zp = body.zip_path.strip()
+        zm = body.zip_member
+        real = _resolve_existing_path(zp)
+        if not real.is_file() or real.suffix.lower() != ".zip":
+            raise HTTPException(status_code=400, detail="目标不是有效的 .zip 压缩包")
+        with zipfile.ZipFile(real, "r") as zf:
+            try:
+                zinfo = zf.getinfo(zm)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="压缩包内未找到该文件")
+            if zinfo.is_dir():
+                raise HTTPException(status_code=400, detail="不能直接下载文件夹条目")
+            fsize = int(zinfo.file_size or 0)
+            if fsize > MAX_ZIP_SINGLE_READ_BYTES:
+                raise HTTPException(status_code=413, detail="单个内部文件超过 100MB，请先一键解压到电脑后再下载")
+            disp = _decode_zip_filename(zinfo)
+            fname = disp.rstrip("/").rsplit("/", 1)[-1] or "file.bin"
+        ext = Path(fname).suffix.lower()
+        is_image = ext in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".svg"}
+        q_path = urllib.parse.quote(zp)
+        q_mem = urllib.parse.quote(zm)
+        raw_url = f"/api/zip-entry?path={q_path}&member={q_mem}&download=1&dt={tok}"
+        inline_url = f"/api/zip-entry?path={q_path}&member={q_mem}&download=0&dt={tok}"
+        _dl_tickets[tok] = {
+            "scope": f"zipentry:{zp}::{zm}",
+            "filename": fname,
+            "size": fsize,
+            "raw_url": raw_url,
+            "inline_url": inline_url,
+            "is_image": is_image,
+            "expires": time.time() + ttl,
+        }
+        return {
+            "ok": True,
+            "url": f"/dl/{tok}",
+            "raw_url": inline_url if body.inline else raw_url,
+            "token": tok,
+        }
     p = (body.path or "").strip()
     if not p:
         raise HTTPException(status_code=400, detail="缺少文件路径")
@@ -3365,6 +3592,329 @@ def _resolve_upload_target(raw_dir: str) -> Path:
     return real
 
 
+# ==================== 文本在线轻编辑 / 新建笔记 / ZIP 在线浏览与安全提取 ====================
+
+
+class SaveTextReq(BaseModel):
+    path: str
+    content: str
+
+
+class NewFileReq(BaseModel):
+    parent_dir: str
+    name: str
+    content: str = ""
+
+
+class ZipExtractReq(BaseModel):
+    path: str
+    member: str = ""
+
+
+MAX_EDIT_TEXT_BYTES = 2 * 1024 * 1024
+MAX_ZIP_EXTRACT_FILES = 1000
+MAX_ZIP_EXTRACT_BYTES = 1500 * 1024 * 1024
+MAX_ZIP_SINGLE_READ_BYTES = 100 * 1024 * 1024
+
+
+def _decode_zip_filename(info: zipfile.ZipInfo) -> str:
+    raw_name = info.filename
+    if not (info.flag_bits & 0x800):
+        try:
+            return raw_name.encode("cp437").decode("gbk")
+        except Exception:
+            try:
+                return raw_name.encode("cp437").decode("utf-8")
+            except Exception:
+                return raw_name
+    return raw_name
+
+
+def _safe_zip_rel_parts(display_name: str) -> list[str]:
+    norm = (display_name or "").replace("\\", "/").lstrip("/")
+    parts = [p for p in norm.split("/") if p and p != "."]
+    if not parts or any(p == ".." or ":" in p for p in parts):
+        raise HTTPException(status_code=400, detail=f"检测到不安全的压缩包路径：{display_name}")
+    return parts
+
+
+@app.post("/api/save-text")
+async def api_save_text(
+    req: SaveTextReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(req.path):
+        raise HTTPException(status_code=400, detail="暂仅支持在线编辑电脑本地文本/笔记文件")
+    real = _ensure_mutable_pc_path(req.path)
+    if not real.is_file():
+        raise HTTPException(status_code=400, detail="目标不是文件")
+    if real.suffix.lower() not in TEXT_EXTS:
+        raise HTTPException(status_code=400, detail="该文件类型不支持在线文本编辑")
+    raw_bytes = (req.content or "").encode("utf-8")
+    if len(raw_bytes) > MAX_EDIT_TEXT_BYTES:
+        raise HTTPException(status_code=400, detail="文本内容超过 2MB 上限")
+    tmp = real.with_name(f".{real.name}.tmp_{secrets.token_hex(4)}")
+    try:
+        await asyncio.to_thread(tmp.write_bytes, raw_bytes)
+        await asyncio.to_thread(os.replace, str(tmp), str(real))
+    except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail=f"保存失败：{e}")
+    _record_activity("manage", f"编辑文档：{real.name}", str(real.parent), path=str(real.parent), size=len(raw_bytes), extra={"file_path": str(real)})
+    return {"ok": True, "path": str(real), "name": real.name, "size": len(raw_bytes)}
+
+
+@app.post("/api/new-file")
+async def api_new_file(
+    req: NewFileReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(req.parent_dir):
+        raise HTTPException(status_code=400, detail="暂仅支持在电脑本地目录新建笔记")
+    parent = _resolve_upload_target(req.parent_dir)
+    name = (req.name or "").strip()
+    if not name or name in (".", "..") or len(name) > 100:
+        raise HTTPException(status_code=400, detail="请输入有效的文件名（1~100 字）")
+    if any(ch in '\\/:*?"<>|' for ch in name) or name.endswith("."):
+        raise HTTPException(status_code=400, detail='文件名不能包含 \\ / : * ? " < > | 或以小数点结尾')
+    if not Path(name).suffix:
+        name = f"{name}.md"
+    ext = Path(name).suffix.lower()
+    if ext not in TEXT_EXTS:
+        raise HTTPException(status_code=400, detail=f"不支持新建 {ext} 类型文件，请使用 .md / .txt / 代码文本后缀")
+    target = parent / name
+    if target.exists():
+        raise HTTPException(status_code=400, detail="该目录已存在同名文件，请换一个名称")
+    raw_bytes = (req.content or "").encode("utf-8")
+    if len(raw_bytes) > MAX_EDIT_TEXT_BYTES:
+        raise HTTPException(status_code=400, detail="初始内容超过 2MB 上限")
+    try:
+        await asyncio.to_thread(target.write_bytes, raw_bytes)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"新建文件失败：{e}")
+    st = target.stat()
+    item = {
+        "name": target.name,
+        "path": str(target),
+        "is_dir": False,
+        "size": int(st.st_size),
+        "mtime": int(st.st_mtime),
+        "ext": ext,
+        "kind": _classify_ext(ext),
+    }
+    _record_activity("manage", f"新建笔记：{target.name}", str(parent), path=str(parent), size=int(st.st_size), extra={"file_path": str(target)})
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/zip-list")
+async def api_zip_list(
+    path: str = Query(...),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        raise HTTPException(status_code=400, detail="暂仅支持在线浏览电脑本地 .zip 压缩包")
+    real = _resolve_existing_path(path)
+    if not real.is_file() or real.suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="目标不是有效的 .zip 压缩包")
+
+    def _read_zip() -> dict[str, Any]:
+        entries: list[dict[str, Any]] = []
+        total_uncomp = 0
+        file_cnt = 0
+        with zipfile.ZipFile(real, "r") as zf:
+            for info in zf.infolist():
+                disp = _decode_zip_filename(info)
+                is_dir = info.is_dir() or disp.endswith("/")
+                if not is_dir:
+                    file_cnt += 1
+                    total_uncomp += int(info.file_size or 0)
+                if len(entries) < 500 and not is_dir:
+                    leaf = disp.rstrip("/").rsplit("/", 1)[-1]
+                    ext = Path(leaf).suffix.lower()
+                    entries.append({
+                        "member": info.filename,
+                        "display": disp,
+                        "name": leaf,
+                        "size": int(info.file_size or 0),
+                        "compressed_size": int(info.compress_size or 0),
+                        "ext": ext,
+                        "kind": _classify_ext(ext),
+                    })
+        entries.sort(key=lambda x: x["display"].lower())
+        return {
+            "ok": True,
+            "name": real.name,
+            "path": str(real),
+            "file_count": file_cnt,
+            "total_uncompressed": total_uncomp,
+            "truncated": file_cnt > 500,
+            "entries": entries,
+        }
+
+    try:
+        return await asyncio.to_thread(_read_zip)
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="压缩包已损坏或不是标准 ZIP 格式")
+
+
+@app.get("/api/zip-entry")
+async def api_zip_entry(
+    path: str = Query(...),
+    member: str = Query(...),
+    download: int = Query(1),
+    dt: str | None = Query(default=None),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> Response:
+    if not _verify_dl_ticket(dt, f"zipentry:{path}::{member}"):
+        _require_auth(pcfileweb_session)
+    if _is_cloud_path(path):
+        raise HTTPException(status_code=400, detail="暂仅支持电脑本地 .zip 压缩包")
+    real = _resolve_existing_path(path)
+    if not real.is_file() or real.suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="目标不是有效的 .zip 压缩包")
+
+    def _read_member() -> tuple[str, bytes]:
+        with zipfile.ZipFile(real, "r") as zf:
+            try:
+                info = zf.getinfo(member)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="压缩包内未找到该文件")
+            if info.is_dir():
+                raise HTTPException(status_code=400, detail="不能直接下载文件夹条目")
+            if int(info.file_size or 0) > MAX_ZIP_SINGLE_READ_BYTES:
+                raise HTTPException(status_code=413, detail="单个内部文件超过 100MB，请先一键解压到电脑后再下载")
+            disp = _decode_zip_filename(info)
+            leaf = disp.rstrip("/").rsplit("/", 1)[-1] or "file.bin"
+            return leaf, zf.read(info)
+
+    leaf, data = await asyncio.to_thread(_read_member)
+    media_type, _ = mimetypes.guess_type(leaf)
+    if not media_type:
+        media_type = "application/octet-stream"
+    is_danger, force_attach = _is_dangerous_inline(leaf, media_type)
+    hdrs = {
+        "Content-Disposition": _content_disposition(leaf, as_attachment=(bool(download) or force_attach)),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if is_danger:
+        hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+    return Response(content=data, media_type=media_type, headers=hdrs)
+
+
+@app.get("/api/zip-entry-text")
+async def api_zip_entry_text(
+    path: str = Query(...),
+    member: str = Query(...),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    real = _resolve_existing_path(path)
+    if not real.is_file() or real.suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="目标不是有效的 .zip 压缩包")
+
+    def _read_txt() -> dict[str, Any]:
+        with zipfile.ZipFile(real, "r") as zf:
+            try:
+                info = zf.getinfo(member)
+            except KeyError:
+                raise HTTPException(status_code=404, detail="压缩包内未找到该文件")
+            if info.is_dir():
+                raise HTTPException(status_code=400, detail="目标不是文件")
+            disp = _decode_zip_filename(info)
+            leaf = disp.rstrip("/").rsplit("/", 1)[-1] or "file.txt"
+            with zf.open(info, "r") as fp:
+                raw = fp.read(512 * 1024 + 1)
+            truncated = len(raw) > 512 * 1024
+            raw = raw[: 512 * 1024]
+            try:
+                content = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                content = raw.decode("gbk", errors="replace")
+            if truncated:
+                content += "\n\n...（文件超过 512KB，仅展示前 512KB）"
+            return {"ok": True, "name": leaf, "ext": Path(leaf).suffix.lower(), "content": content}
+
+    return await asyncio.to_thread(_read_txt)
+
+
+@app.post("/api/zip-extract")
+async def api_zip_extract(
+    req: ZipExtractReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    if _is_cloud_path(req.path):
+        raise HTTPException(status_code=400, detail="暂仅支持解压电脑本地 .zip 压缩包")
+    real = _resolve_existing_path(req.path)
+    if not real.is_file() or real.suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="目标不是有效的 .zip 压缩包")
+    parent_dir = _resolve_upload_target(str(real.parent))
+
+    def _do_extract() -> dict[str, Any]:
+        with zipfile.ZipFile(real, "r") as zf:
+            if req.member:
+                try:
+                    info = zf.getinfo(req.member)
+                except KeyError:
+                    raise HTTPException(status_code=404, detail="压缩包内未找到该文件")
+                if info.is_dir():
+                    raise HTTPException(status_code=400, detail="不能单独提取文件夹")
+                if int(info.file_size or 0) > MAX_ZIP_EXTRACT_BYTES:
+                    raise HTTPException(status_code=413, detail="文件过大，超过安全解压上限")
+                disp = _decode_zip_filename(info)
+                parts = _safe_zip_rel_parts(disp)
+                leaf = "".join("_" if c in '\\/:*?"<>|' else c for c in parts[-1]).strip() or "extracted.bin"
+                dest = _unique_pc_dest(parent_dir, leaf)
+                with zf.open(info, "r") as src, dest.open("wb") as out:
+                    shutil.copyfileobj(src, out, length=512 * 1024)
+                return {"ok": True, "mode": "single", "dest_dir": str(parent_dir), "file_path": str(dest), "name": dest.name, "count": 1, "total_bytes": int(dest.stat().st_size)}
+
+            infos = [i for i in zf.infolist() if not (i.is_dir() or _decode_zip_filename(i).endswith("/"))]
+            if len(infos) > MAX_ZIP_EXTRACT_FILES:
+                raise HTTPException(status_code=400, detail=f"压缩包内文件数超过安全上限（最多 {MAX_ZIP_EXTRACT_FILES} 个）")
+            if sum(int(i.file_size or 0) for i in infos) > MAX_ZIP_EXTRACT_BYTES:
+                raise HTTPException(status_code=400, detail="解压后总大小超过 1.5GB 安全上限")
+
+            base_folder = _unique_pc_dest(parent_dir, real.stem)
+            base_folder.mkdir(parents=True, exist_ok=True)
+            base_resolved = base_folder.resolve()
+            extracted_bytes = 0
+            extracted_cnt = 0
+            for info in infos:
+                disp = _decode_zip_filename(info)
+                parts = _safe_zip_rel_parts(disp)
+                clean_parts = ["".join("_" if c in ':*?"<>|' else c for c in p).strip() or "_" for p in parts]
+                dest = (base_resolved / Path(*clean_parts)).resolve()
+                if os.path.commonpath([str(dest), str(base_resolved)]) != str(base_resolved):
+                    raise HTTPException(status_code=400, detail="拦截到非法压缩包穿越路径 (Zip Slip)")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, dest.open("wb") as out:
+                    while True:
+                        chunk = src.read(512 * 1024)
+                        if not chunk:
+                            break
+                        extracted_bytes += len(chunk)
+                        if extracted_bytes > MAX_ZIP_EXTRACT_BYTES:
+                            raise HTTPException(status_code=400, detail="实际解压体积超过 1.5GB 安全上限，已中止")
+                        out.write(chunk)
+                extracted_cnt += 1
+            return {"ok": True, "mode": "all", "dest_dir": str(base_folder), "name": base_folder.name, "count": extracted_cnt, "total_bytes": extracted_bytes}
+
+    res = await asyncio.to_thread(_do_extract)
+    if res["mode"] == "single":
+        _record_activity("manage", f"从压缩包提取：{res['name']}", res["dest_dir"], path=res["dest_dir"], size=res["total_bytes"], extra={"file_path": res["file_path"]})
+    else:
+        _record_activity("manage", f"解压 {real.name} → {res['name']}（{res['count']} 个文件）", res["dest_dir"], path=res["dest_dir"], size=res["total_bytes"])
+    return res
+
+
 @app.post("/api/mkdir")
 async def api_mkdir(
     req: MkdirReq,
@@ -3655,7 +4205,7 @@ async def api_transfer(
 
     first_cloud = _is_cloud_path(req.paths[0])
     if not first_cloud:
-        # 电脑 → 上海云盘（Tailscale 后台流式直传）
+        # 电脑 → 云端网盘（Tailscale 后台流式直传）
         cloud_dir = req.target_dir.strip() if _is_cloud_path(req.target_dir.strip()) else "cloud://"
         rel_dir = _cloud_rel(cloud_dir)
         for raw_p in req.paths[:20]:
@@ -3695,7 +4245,7 @@ async def api_transfer(
             preview = "、".join(x["name"] for x in transferred[:2]) + (f" 等 {len(transferred)} 个" if len(transferred) > 2 else "")
             _record_activity(
                 "transfer",
-                f"备份到上海云盘：{preview}",
+                f"备份到云端网盘：{preview}",
                 cloud_dir,
                 path=cloud_dir,
                 size=total_bytes,
@@ -3704,7 +4254,7 @@ async def api_transfer(
             )
         return {"ok": True, "direction": "to_cloud", "transferred": transferred, "failed": failed, "target_dir": cloud_dir}
 
-    # 上海云盘 → 电脑（Tailscale 后台流式直传）
+    # 云端网盘 → 电脑（Tailscale 后台流式直传）
     pc_dir_str = req.target_dir.strip() or str(CONFIG.get("upload_dir") or str(UPLOAD_DIR))
     dest_dir = _resolve_upload_target(pc_dir_str)
     for raw_p in req.paths[:20]:

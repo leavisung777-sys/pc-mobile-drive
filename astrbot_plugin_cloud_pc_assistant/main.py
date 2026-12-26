@@ -631,7 +631,7 @@ class CloudPCAssistant(Star):
         ]
         return (
             "📂 个人双模文件中心\n\n"
-            "[1] ☁️ 云端文件空间（上海服务器 24h 随时存取）\n"
+            "[1] ☁️ 云端文件空间（云服务器 24h 随时存取）\n"
             "[2] 💻 我的笔记本电脑（Tailscale 远程逛 C/D 盘，开机可用）\n\n"
             "👉 发 /cd 1 或 /cloud 进入云端\n"
             "👉 发 /cd 2 或 /pc 进入笔记本硬盘"
@@ -1193,7 +1193,7 @@ class CloudPCAssistant(Star):
     async def _geocode_city(self, city: str) -> tuple[str, float, float]:
         name = (city or "").strip()
         if not name:
-            raise RuntimeError("请提供城市名称，例如：/城市 上海")
+            raise RuntimeError("请提供城市名称，例如：/城市 北京")
         async with aiohttp.ClientSession(headers=WEB_HEADERS) as sess:
             async with sess.get(
                 "https://geocoding-api.open-meteo.com/v1/search",
@@ -1205,7 +1205,7 @@ class CloudPCAssistant(Star):
                 data = await r.json(content_type=None)
         results = data.get("results") or []
         if not results:
-            raise RuntimeError(f"未找到城市「{name}」，试试用更标准的地级市名（如 上海、杭州、深圳）。")
+            raise RuntimeError(f"未找到城市「{name}」，试试用更标准的地级市名（如 北京、杭州、深圳）。")
         best = next((x for x in results if str(x.get("country_code", "")).upper() == "CN"), results[0])
         return str(best.get("name") or name), float(best["latitude"]), float(best["longitude"])
 
@@ -2497,7 +2497,7 @@ class CloudPCAssistant(Star):
             return
         self._remember_owner_umo(event)
         c = self._care_cfg
-        city = c.get("weather_city") or "未设置（发 /城市 上海 开启异常天气关心）"
+        city = c.get("weather_city") or "未设置（发 /城市 北京 开启异常天气关心）"
         lines = [
             "💛 主动关心面板（纯后台 0 Token 运行）：",
             f"• 总开关：{'开启 ✅' if c.get('care_enabled', True) else '关闭 🔇'}",
@@ -2510,7 +2510,7 @@ class CloudPCAssistant(Star):
             "• /记事 12-30 09:00 期末考 — 添加日程（含考前提醒+事后关心）",
             "• /纪念日 06-18 我的生日 — 添加每年祝福",
             "• /记事 列表  |  /记事 删 1",
-            "• /城市 上海  |  /天气",
+            "• /城市 北京  |  /天气",
             "• /晚安时间 23:30  |  /晚安关  |  /关心关",
         ]
         yield event.plain_result("\n".join(lines))
@@ -2608,7 +2608,7 @@ class CloudPCAssistant(Star):
         c = city.strip()
         if not c:
             cur = self._care_cfg.get("weather_city") or "未设置"
-            yield event.plain_result(f"当前天气关心城市：{cur}\n👉 设置示例：/城市 上海")
+            yield event.plain_result(f"当前天气关心城市：{cur}\n👉 设置示例：/城市 北京")
             return
         try:
             cname, lat, lon = await self._geocode_city(c)
@@ -2641,7 +2641,7 @@ class CloudPCAssistant(Star):
                 cname = str(self._care_cfg.get("weather_city") or "当前城市")
                 lat, lon = float(self._care_cfg["weather_lat"]), float(self._care_cfg["weather_lon"])
             else:
-                yield event.plain_result("请先发 /城市 上海 设置常驻城市，或直接发 /天气 上海 查询。")
+                yield event.plain_result("请先发 /城市 北京 设置常驻城市，或直接发 /天气 北京 查询。")
                 return
             w = await self._fetch_daily_weather(lat, lon)
             alert = self._build_abnormal_weather_alert(cname, w)
@@ -3210,7 +3210,7 @@ class CloudPCAssistant(Star):
 
     @filter.llm_tool(name="check_system_status")
     async def tool_status(self, event: AstrMessageEvent) -> str:
-        """查看上海云端服务器状态，并检测主人的笔记本电脑当前是否开机在线。"""
+        """查看云端服务器状态，并检测主人的笔记本电脑当前是否开机在线。"""
         err = self._check_auth(event)
         if err:
             return err
@@ -3243,7 +3243,7 @@ class CloudPCAssistant(Star):
             pass
         return (
             f"当前时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
-            f"云端状态：上海 200M 服务器 24 小时在线 ✅\n"
+            f"云端状态：云服务器 24 小时在线 ✅\n"
             f"云端剩余空间：{_fmt_size(usage.free)} / {_fmt_size(usage.total)}\n"
             f"笔记本状态：{pc_state}"
         )

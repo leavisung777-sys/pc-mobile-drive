@@ -79,6 +79,110 @@ def _is_trusted_proxy_ip(ip_str: str) -> bool:
     except ValueError:
         return False
 
+
+def _xlsx_col_to_index(cell_ref: str) -> int:
+    idx = 0
+    for ch in cell_ref:
+        if "A" <= ch <= "Z":
+            idx = idx * 26 + (ord(ch) - 64)
+        elif "a" <= ch <= "z":
+            idx = idx * 26 + (ord(ch) - 96)
+        else:
+            break
+    return max(0, idx - 1)
+
+
+def _parse_xlsx_path(fpath: Path, max_sheets: int = 12, max_rows: int = 300, max_cols: int = 40) -> list[dict]:
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    ns_rel_attr = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    sheets_out: list[dict] = []
+    with zipfile.ZipFile(fpath, "r") as zf:
+        names_set = set(zf.namelist())
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in names_set:
+            try:
+                ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                for si in ss_root.findall(f"{ns_main}si"):
+                    shared_strings.append("".join(t.text or "" for t in si.iter(f"{ns_main}t")))
+            except Exception:
+                pass
+        sheet_specs: list[tuple[str, str]] = []
+        rels_map: dict[str, str] = {}
+        if "xl/_rels/workbook.xml.rels" in names_set:
+            try:
+                for rel in ET.fromstring(zf.read("xl/_rels/workbook.xml.rels")):
+                    rid = rel.attrib.get("Id") or ""
+                    tgt = (rel.attrib.get("Target") or "").lstrip("/")
+                    if rid and tgt:
+                        rels_map[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+            except Exception:
+                pass
+        if "xl/workbook.xml" in names_set:
+            try:
+                for sh in ET.fromstring(zf.read("xl/workbook.xml")).iter(f"{ns_main}sheet"):
+                    sname = sh.attrib.get("name") or f"Sheet{len(sheet_specs) + 1}"
+                    rid = sh.attrib.get(ns_rel_attr) or ""
+                    target = rels_map.get(rid, "")
+                    if target in names_set:
+                        sheet_specs.append((sname, target))
+            except Exception:
+                pass
+        if not sheet_specs:
+            ws_files = sorted(n for n in names_set if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            sheet_specs = [(f"Sheet{i + 1}", wf) for i, wf in enumerate(ws_files)]
+        for sname, ws_path in sheet_specs[:max_sheets]:
+            try:
+                ws_root = ET.fromstring(zf.read(ws_path))
+            except Exception:
+                continue
+            rows: list[list[str]] = []
+            total_rows = 0
+            for row_el in ws_root.iter(f"{ns_main}row"):
+                total_rows += 1
+                if len(rows) >= max_rows:
+                    continue
+                cur_row: list[str] = []
+                next_col = 0
+                for c_el in row_el.findall(f"{ns_main}c"):
+                    ref = c_el.attrib.get("r") or ""
+                    col_idx = _xlsx_col_to_index(ref) if ref else next_col
+                    next_col = col_idx + 1
+                    if col_idx >= max_cols:
+                        continue
+                    ctype = c_el.attrib.get("t") or ""
+                    val = ""
+                    if ctype == "s":
+                        v_el = c_el.find(f"{ns_main}v")
+                        if v_el is not None and v_el.text is not None:
+                            try:
+                                val = shared_strings[int(v_el.text.strip())]
+                            except Exception:
+                                val = v_el.text.strip()
+                    elif ctype == "inlineStr":
+                        is_el = c_el.find(f"{ns_main}is")
+                        if is_el is not None:
+                            val = "".join(t.text or "" for t in is_el.iter(f"{ns_main}t"))
+                    elif ctype == "b":
+                        v_el = c_el.find(f"{ns_main}v")
+                        val = "TRUE" if (v_el is not None and (v_el.text or "").strip() == "1") else "FALSE"
+                    else:
+                        v_el = c_el.find(f"{ns_main}v")
+                        if v_el is not None and v_el.text is not None:
+                            val = v_el.text
+                    while len(cur_row) <= col_idx:
+                        cur_row.append("")
+                    cur_row[col_idx] = val
+                if any(cell.strip() != "" for cell in cur_row):
+                    rows.append(cur_row)
+            max_w = max((len(r) for r in rows), default=0)
+            sheets_out.append({
+                "name": sname,
+                "rows": [r + [""] * (max_w - len(r)) for r in rows],
+                "total_rows": total_rows,
+                "truncated": total_rows > max_rows,
+            })
+    return sheets_out
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".ico", ".avif"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
 AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac"}
@@ -1065,6 +1169,18 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 self._send_bytes(200, target.read_bytes(), ctype, hdrs)
                 return
 
+            if path_only == "/api/preview-xlsx":
+                target, _ = resolve_path(qget("path"))
+                if not target.is_file() or target.suffix.lower() != ".xlsx":
+                    self._send_json(400, {"detail": "仅支持 .xlsx 表格在线预览"})
+                    return
+                if target.stat().st_size > 20 * 1024 * 1024:
+                    self._send_json(413, {"detail": "Excel 文件超过 20MB，请点击下载查看"})
+                    return
+                sheets = _parse_xlsx_path(target)
+                self._send_json(200, {"ok": True, "name": target.name, "sheets": sheets})
+                return
+
             if path_only == "/api/image-meta":
                 target, _ = resolve_path(qget("path"))
                 self._send_json(200, {
@@ -1225,9 +1341,9 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                     "cloud_drive": cd,
                     "system_status": {
                         "laptop": {"ok": False, "label": "笔记本", "detail": "💤 未开机（独立云盘模式）"},
-                        "cloud_fs": {"ok": True, "label": "上海云盘", "detail": f"24h 在线 · 已用 {cd['used_percent']}%"},
+                        "cloud_fs": {"ok": True, "label": "云端网盘", "detail": f"24h 在线 · 已用 {cd['used_percent']}%"},
                         "qq_bot": {"ok": qq_ok, "label": "QQ 机器人", "detail": "云端 LLBot 在线" if qq_ok else "云端 3001 未响应"},
-                        "tailscale": {"ok": True, "label": "Tailscale", "detail": "上海云端总入口在线"},
+                        "tailscale": {"ok": True, "label": "Tailscale", "detail": "云端总入口在线"},
                     },
                     "cache": {"thumb_count": 0, "thumb_bytes": 0, "zip_count": 0, "zip_bytes": 0, "total_bytes": 0},
                     "urls": {"cloud_gateway": "https://your-host.ts.net"},
