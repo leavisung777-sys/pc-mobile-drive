@@ -3143,6 +3143,11 @@
       currentPath: "",
       parentPath: "",
       standbyMode: false,
+      pcDirectOrigin: "",
+      directFast: false,
+      directMode: "gateway",
+      directLabel: "",
+      directLastProbe: 0,
       items: [],
       sort: "name",
       order: "asc",
@@ -3505,11 +3510,103 @@
       btn.classList.toggle("active", fav);
     }
 
+    function _canDirectTransfer(filePath) {
+      if (!state.directFast || !state.pcDirectOrigin || state.standbyMode) return false;
+      if (filePath && /^cloud:\/\//i.test(String(filePath))) return false;
+      return location.origin.toLowerCase() !== state.pcDirectOrigin.toLowerCase();
+    }
+
     function setOnlineState(online) {
       const b = $("onlineBadge");
       if (!b) return;
       b.classList.toggle("offline", !online);
-      $("onlineBadgeText").textContent = online ? "在线" : "离线";
+      if (!online) {
+        $("onlineBadgeText").textContent = "离线";
+        return;
+      }
+      if (state.standbyMode) {
+        $("onlineBadgeText").textContent = "云端待机";
+      } else if (state.directFast && state.directLabel) {
+        $("onlineBadgeText").textContent = state.directLabel;
+      } else if (state.pcDirectOrigin && location.origin.toLowerCase() === state.pcDirectOrigin.toLowerCase()) {
+        $("onlineBadgeText").textContent = "⚡ 本机直连";
+      } else if (state.pcDirectOrigin && state.directMode === "gateway") {
+        $("onlineBadgeText").textContent = "☁️ 云端网关";
+      } else {
+        $("onlineBadgeText").textContent = "在线";
+      }
+    }
+
+    async function probeDirectChannel(allowRetry = true, notifyUser = false) {
+      if (state.standbyMode) {
+        state.directFast = false;
+        state.directMode = "standby";
+        state.directLabel = "";
+        setOnlineState(true);
+        return false;
+      }
+      if (!state.pcDirectOrigin) {
+        try {
+          const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => r.json());
+          if (me && me.pc_direct_origin) state.pcDirectOrigin = me.pc_direct_origin;
+        } catch (_) {}
+      }
+      if (!state.pcDirectOrigin) {
+        setOnlineState(true);
+        return false;
+      }
+      if (location.origin.toLowerCase() === state.pcDirectOrigin.toLowerCase()) {
+        state.directFast = false;
+        state.directMode = "self";
+        state.directLabel = "⚡ 本机直连";
+        setOnlineState(true);
+        if (notifyUser) showToast("⚡ 当前已直接连接电脑通道", 1800);
+        return true;
+      }
+      state.directLastProbe = Date.now();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2400);
+      try {
+        const resp = await fetch(`${state.pcDirectOrigin}/api/lan-check`, {
+          method: "GET",
+          mode: "cors",
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const d = await resp.json();
+        if (d && d.ok && d.direct) {
+          state.directFast = true;
+          state.directMode = d.mode || "lan";
+          state.directLabel = `⚡ ${d.label || "同Wi-Fi直连"}`;
+          setOnlineState(true);
+          if (notifyUser) showToast(`${state.directLabel}已就绪（下载/上传自动加速）`, 2200);
+          return true;
+        }
+        state.directFast = false;
+        state.directMode = "gateway";
+        state.directLabel = "☁️ 云端网关";
+        setOnlineState(true);
+        if (allowRetry) {
+          setTimeout(() => {
+            if (!state.standbyMode && !$("appView").classList.contains("hidden")) {
+              probeDirectChannel(false, false);
+            }
+          }, 1800);
+        } else if (notifyUser) {
+          showToast("☁️ 当前为异地网络，已自动走云端直连网关", 2200);
+        }
+        return false;
+      } catch (_) {
+        clearTimeout(timer);
+        state.directFast = false;
+        state.directMode = "gateway";
+        state.directLabel = "☁️ 云端网关";
+        setOnlineState(true);
+        if (notifyUser) showToast("☁️ 当前走云端直连网关", 1800);
+        return false;
+      }
     }
 
     async function loadPcStatus(showLoading = false) {
@@ -3610,6 +3707,7 @@
       $("loginView").classList.add("hidden");
       $("appView").classList.remove("hidden");
       syncBottomNavVisibility();
+      setTimeout(() => probeDirectChannel(true, false), 150);
     }
 
     function syncDirMkdirBtn() {
@@ -4702,9 +4800,22 @@
       $("previewMask").classList.add("show");
 
       if (item.kind === "video") {
-        body.innerHTML = `<video controls playsinline preload="metadata" src="${rawUrl}"></video>`;
+        if (_canDirectTransfer(item.path)) {
+          body.innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>⚡ 正在通过局域网直连加载视频...</div>`;
+          const info = await _resolveDownloadTicket({ filePath: item.path, url: dlUrl }, true);
+          const playUrl = info && info.direct && info.direct_raw_url ? info.direct_raw_url : rawUrl;
+          body.innerHTML = `<video controls playsinline preload="metadata" src="${esc(playUrl)}"></video>`;
+        } else {
+          body.innerHTML = `<video controls playsinline preload="metadata" src="${rawUrl}"></video>`;
+        }
       } else if (item.kind === "audio") {
-        body.innerHTML = `<div style="padding:20px 0;"><audio controls src="${rawUrl}"></audio></div>`;
+        if (_canDirectTransfer(item.path)) {
+          const info = await _resolveDownloadTicket({ filePath: item.path, url: dlUrl }, true);
+          const playUrl = info && info.direct && info.direct_raw_url ? info.direct_raw_url : rawUrl;
+          body.innerHTML = `<div style="padding:20px 0;"><audio controls src="${esc(playUrl)}"></audio></div>`;
+        } else {
+          body.innerHTML = `<div style="padding:20px 0;"><audio controls src="${rawUrl}"></audio></div>`;
+        }
       } else if (item.kind === "pdf") {
         body.innerHTML = `
           <div class="empty">
@@ -4819,12 +4930,13 @@
       }
     }
 
-    async function _resolveSafariHref(opts, inlineImg = false) {
+    async function _resolveDownloadTicket(opts, inlineImg = false) {
+      const canDirect = _canDirectTransfer(opts.filePath);
       try {
         const payload = opts.zipToken
           ? { zip_token: opts.zipToken }
           : (opts.filePath ? { path: opts.filePath, inline: Boolean(inlineImg) } : null);
-        if (!payload) return opts.url;
+        if (!payload) return { url: opts.url, raw_url: opts.url, direct_url: "", direct_raw_url: "", direct: false };
         const r = await fetch("/api/dl-ticket", {
           method: "POST",
           credentials: "same-origin",
@@ -4833,10 +4945,23 @@
         });
         if (r.ok) {
           const d = await r.json();
-          if (d && d.url) return d.url;
+          if (d && d.url) {
+            return {
+              url: d.url,
+              raw_url: d.raw_url || opts.url,
+              direct_url: canDirect ? `${state.pcDirectOrigin}${d.url}` : "",
+              direct_raw_url: canDirect && d.raw_url ? `${state.pcDirectOrigin}${d.raw_url}` : "",
+              direct: canDirect,
+            };
+          }
         }
       } catch (_) {}
-      return opts.url;
+      return { url: opts.url, raw_url: opts.url, direct_url: "", direct_raw_url: "", direct: false };
+    }
+
+    async function _resolveSafariHref(opts, inlineImg = false) {
+      const info = await _resolveDownloadTicket(opts, inlineImg);
+      return (info.direct && info.direct_url) ? info.direct_url : info.url;
     }
 
     async function _ensureIosPhotoFile(blob, name, mime) {
@@ -4886,10 +5011,18 @@
       const name = opts.name || "download";
       const size = Number(opts.size || 0);
       const url = opts.url;
-      // 非 iOS 设备直接走浏览器标准下载
+      const useDirect = _canDirectTransfer(opts.filePath);
       if (!IS_IOS) {
+        let dlHref = url;
+        if (useDirect) {
+          const tInfo = await _resolveDownloadTicket(opts, false);
+          if (tInfo.direct && tInfo.direct_raw_url) {
+            dlHref = tInfo.direct_raw_url;
+            showToast(`⚡ ${state.directLabel || "同Wi-Fi直连"}高速下载中...`, 1800);
+          }
+        }
         const a = document.createElement("a");
-        a.href = url;
+        a.href = dlHref;
         a.download = name;
         document.body.appendChild(a);
         a.click();
@@ -4902,7 +5035,9 @@
       dlState.opts = opts;
       $("dlFileIcon").textContent = _iconByKindOrName(opts.kind, name);
       $("dlFileName").textContent = name;
-      $("dlFileSub").textContent = size > 0 ? fmtSize(size) : "正在获取文件...";
+      $("dlFileSub").textContent = size > 0
+        ? (useDirect ? `${fmtSize(size)} · ${state.directLabel || "⚡ 同Wi-Fi直连"}` : fmtSize(size))
+        : "正在获取文件...";
       $("dlProgWrap").classList.add("hidden");
       $("dlImgFallbackWrap").classList.add("hidden");
       $("dlNativeShareBtn").classList.add("hidden");
@@ -4914,15 +5049,21 @@
       document.body.classList.add("no-scroll");
       $("downloadMask").classList.add("show");
 
-      function _applySafariBtns(pageHref, isPrimary, isImgMode) {
+      const isImgHint = opts.kind === "image" || _guessMimeByName(name).startsWith("image/");
+      const ticketPromise = _resolveDownloadTicket(opts, isImgHint);
+
+      function _applySafariBtns(tInfo, isPrimary, isImgMode) {
+        const directOn = Boolean(tInfo && tInfo.direct && tInfo.direct_url);
+        const pageHref = directOn ? tInfo.direct_url : (tInfo ? tInfo.url : url);
+        const rawHref = directOn && tInfo.direct_raw_url ? tInfo.direct_raw_url : url;
         if (IS_IOS_ALT_BROWSER) {
-          $("dlSafariLink").href = url;
+          $("dlSafariLink").href = rawHref;
           $("dlSafariLink").setAttribute("download", name);
           $("dlSafariLink").removeAttribute("target");
           $("dlSafariLink").className = isPrimary ? "btn primary" : "btn";
           $("dlSafariLink").textContent = isImgMode
-            ? `⬇️ 用 ${IOS_BROWSER_NAME} 直接下载原图`
-            : `⬇️ 用 ${IOS_BROWSER_NAME} 直接下载（推荐）`;
+            ? `⬇️ 用 ${IOS_BROWSER_NAME} 直接下载原图${directOn ? "（⚡局域网直连）" : ""}`
+            : `⬇️ 用 ${IOS_BROWSER_NAME} 直接下载${directOn ? "（⚡局域网直连）" : "（推荐）"}`;
           $("dlTipBox").innerHTML =
             `<strong>📁 文件会存到哪里？</strong><br/>` +
             `• 点「选择保存位置」：选 <strong>存储到“文件”</strong> 可自选文件夹，图片/视频可选 <strong>存储图像/视频</strong> 直接进相册。<br/>` +
@@ -4931,17 +5072,31 @@
         }
         $("dlSafariLink").setAttribute("target", "_blank");
         $("dlSafariLink").removeAttribute("download");
-        const isLanding = pageHref && pageHref.startsWith("/dl/");
+        let landingHost = location.host;
+        let landingPath = pageHref || "";
+        let isLanding = false;
+        if (landingPath.startsWith("/dl/")) {
+          isLanding = true;
+        } else if (/^https:\/\/[^/]+\/dl\//i.test(landingPath)) {
+          try {
+            const u = new URL(landingPath);
+            landingHost = u.host;
+            landingPath = u.pathname;
+            isLanding = true;
+          } catch (_) {}
+        }
         if (isLanding && location.protocol === "https:") {
           const suffix = isImgMode ? "" : "?go=1";
-          $("dlRealSafariBtn").href = `x-safari-https://${location.host}${pageHref}${suffix}`;
+          $("dlRealSafariBtn").href = `x-safari-https://${landingHost}${landingPath}${suffix}`;
           $("dlRealSafariBtn").className = isPrimary ? "btn primary" : "btn";
           $("dlRealSafariBtn").textContent = isImgMode
-            ? "🧭 存相册方式 2：直接跳 Safari 打开原图"
-            : "🧭 直接在 Safari App 中下载（推荐）";
+            ? `🧭 存相册方式 2：跳 Safari 打开原图${directOn ? "（⚡同Wi-Fi直连）" : ""}`
+            : (directOn ? "⚡ 在 Safari 中同 Wi-Fi 直连下载（极速推荐）" : "🧭 直接在 Safari App 中下载（推荐）");
           $("dlSafariLink").href = pageHref;
           $("dlSafariLink").className = "btn";
-          $("dlSafariLink").textContent = "🌐 打开防白屏下载页（可点右下角 🧭 切 Safari）";
+          $("dlSafariLink").textContent = directOn
+            ? "🌐 打开同 Wi-Fi 直连下载页"
+            : "🌐 打开防白屏下载页（可点右下角 🧭 切 Safari）";
         } else {
           $("dlSafariLink").href = pageHref;
           $("dlSafariLink").className = isPrimary ? "btn primary" : "btn";
@@ -4951,36 +5106,48 @@
         }
       }
 
-      const isImgHint = opts.kind === "image" || _guessMimeByName(name).startsWith("image/");
-      // 异步准备免登录 Safari 下载中转页（/dl/token，正常 HTML 永不白屏）
-      const safariHrefPromise = IS_IOS_ALT_BROWSER ? Promise.resolve(url) : _resolveSafariHref(opts, isImgHint);
-
-      // 超大文件（>80MB）不读入 WebView 内存，直接引导原生浏览器下载
       if (size > IOS_BLOB_LIMIT) {
+        const tInfo = await ticketPromise;
+        const speedTag = tInfo.direct ? "⚡ 同Wi-Fi局域网直连高速下载" : "跳 Safari 高速下载";
         $("dlFileSub").textContent = IS_IOS_ALT_BROWSER
-          ? `${fmtSize(size)} · 体积较大，点下方用 ${IOS_BROWSER_NAME} 直接高速下载`
-          : `${fmtSize(size)} · 体积较大，点下方跳 Safari 高速下载`;
-        const href = await safariHrefPromise;
-        _applySafariBtns(href, true, isImgHint);
+          ? `${fmtSize(size)} · 体积较大，点下方用 ${IOS_BROWSER_NAME} ${tInfo.direct ? "⚡局域网直连下载" : "直接高速下载"}`
+          : `${fmtSize(size)} · 体积较大，点下方${speedTag}`;
+        _applySafariBtns(tInfo, true, isImgHint);
         if (!IS_IOS_ALT_BROWSER) {
           $("dlTipBox").innerHTML =
-            "<strong>🎬 大文件下载说明：</strong><br/>" +
-            "• 点上方<strong>「直接在 Safari App 中下载」</strong>会自动切到真正的 Safari 并弹出下载框，不会卡白屏。<br/>" +
+            (tInfo.direct
+              ? "<strong>⚡ 已自动切换同 Wi-Fi 局域网直连加速：</strong><br/>• 绕开云服务器，直接走家里 Wi-Fi 满速传到你手机！<br/>"
+              : "<strong>🎬 大文件下载说明：</strong><br/>") +
+            "• 点上方蓝色按钮会自动切到真正的 Safari 并弹出下载框，不会卡白屏。<br/>" +
             "• 下载完成后在 iPhone <strong>「文件」App → 下载项</strong> 中查看；视频点左下角分享 → <strong>存储视频</strong> 即可进相册。";
         }
         return;
       }
 
-      // ≤80MB：流式拉取 + 进度条 + 唤起 iOS 原生 Share Sheet（支持存储到“文件”/相册/转发）
       $("dlProgWrap").classList.remove("hidden");
       $("dlProgFill").style.width = "4%";
-      $("dlProgText").textContent = "正在拉取文件...";
+      $("dlProgText").textContent = useDirect ? "⚡ 同Wi-Fi直连拉取中..." : "正在拉取文件...";
 
       const ctrl = new AbortController();
       dlState.controller = ctrl;
       const t0 = Date.now();
       try {
-        const resp = await fetch(url, { credentials: "same-origin", signal: ctrl.signal });
+        const tInfo = await ticketPromise;
+        let resp;
+        if (tInfo.direct && tInfo.direct_raw_url) {
+          try {
+            resp = await fetch(tInfo.direct_raw_url, { mode: "cors", signal: ctrl.signal });
+            if (!resp.ok) throw new Error(`direct ${resp.status}`);
+          } catch (directErr) {
+            if (directErr && directErr.name === "AbortError") throw directErr;
+            state.directFast = false;
+            state.directMode = "gateway";
+            setOnlineState(true);
+            resp = await fetch(url, { credentials: "same-origin", signal: ctrl.signal });
+          }
+        } else {
+          resp = await fetch(url, { credentials: "same-origin", signal: ctrl.signal });
+        }
         if (!resp.ok) throw new Error(`下载失败 (${resp.status})`);
         const total = Number(resp.headers.get("Content-Length") || size || 0);
         const rawType = (resp.headers.get("Content-Type") || "").split(";")[0].trim();
@@ -5029,11 +5196,7 @@
           navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))
         );
 
-        const safariHref = await safariHrefPromise;
-
         if (isImg) {
-          // iOS 主屏幕 WebClip 分享菜单「存储图像」存在系统静默失效坑：
-          // 始终展示真实原图供长按存储，并提供直跳真实 Safari 原图入口（100% 可存相册）
           $("dlFileSub").textContent = `${fmtSize(blob.size)} · 请长按图片或在 Safari 打开存相册`;
           if (dataUrl) {
             $("dlFallbackImg").src = dataUrl;
@@ -5041,7 +5204,7 @@
             $("dlFallbackImg").src = opts.url.replace("download=1", "download=0");
           }
           $("dlImgFallbackWrap").classList.remove("hidden");
-          _applySafariBtns(safariHref, true, true);
+          _applySafariBtns(tInfo, true, true);
           if (canShareFile) {
             $("dlNativeShareBtn").classList.remove("hidden");
             $("dlNativeShareBtn").className = "btn";
@@ -5049,30 +5212,30 @@
           }
           $("dlTipBox").innerHTML =
             "<strong>🖼️ 图片保存小贴士：</strong><br/>" +
-            "• <strong>长按上方原图</strong>或点<strong>「直接跳 Safari 打开原图」</strong>后长按「存储到“照片”」最稳。<br/>" +
+            "• <strong>长按上方原图</strong>或点<strong>「跳 Safari 打开原图」</strong>后长按「存储到“照片”」最稳。<br/>" +
             "• 若图片拍摄日期较早，存入后请到「照片」App → <strong>实用工具 → 最近保存</strong> 查看。";
         } else if (canShareFile) {
           $("dlFileSub").textContent = `${fmtSize(blob.size)} · 已拉取完成，点击下方保存`;
           $("dlNativeShareBtn").classList.remove("hidden");
           $("dlNativeShareBtn").className = "btn primary";
           $("dlNativeShareBtn").textContent = "📤 选择保存位置（存到“文件” / 转发）";
-          _applySafariBtns(safariHref, false, false);
+          _applySafariBtns(tInfo, false, false);
           $("dlTipBox").innerHTML =
             "<strong>📁 文件会存到哪里？</strong><br/>" +
             "• 点「选择保存位置」→ 选 <strong>存储到“文件”</strong> 可自选文件夹保存。<br/>" +
-            "• 点「直接在 Safari App 中下载」会保存到 iPhone <strong>「文件」App → 浏览 → 下载项</strong>。";
+            "• 点「在 Safari 中下载」会保存到 iPhone <strong>「文件」App → 浏览 → 下载项</strong>。";
           if (Date.now() - t0 < 1200) {
             await _invokeNativeShare(file, true);
           }
         } else {
           $("dlFileSub").textContent = `${fmtSize(blob.size)} · 已就绪`;
-          _applySafariBtns(safariHref, true, false);
+          _applySafariBtns(tInfo, true, false);
         }
       } catch (err) {
         if (err && err.name === "AbortError") return;
         $("dlProgText").textContent = `❌ ${err.message || "拉取失败"}`;
-        const safariHref = await safariHrefPromise;
-        _applySafariBtns(safariHref, true, isImgHint);
+        const tInfo = await ticketPromise;
+        _applySafariBtns(tInfo, true, isImgHint);
       }
     }
 
@@ -6305,53 +6468,85 @@
       $("fileInput").click();
     });
 
-    $("fileInput").addEventListener("change", () => {
-      const files = $("fileInput").files;
-      if (!files || !files.length) return;
+    $("fileInput").addEventListener("change", async () => {
+      const files = Array.from($("fileInput").files || []);
+      if (!files.length) return;
       const targetDir = state.pendingUploadDir || state.uploadDir || "";
       const targetLabel = targetDir ? (targetDir.replace(/[\\\/]+$/, "").split(/[\\\/]/).pop() || targetDir) : "手机上传";
-      const form = new FormData();
-      form.append("target_dir", targetDir);
-      for (const f of files) form.append("files", f);
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/upload");
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable) {
-          const pct = Math.round((ev.loaded / ev.total) * 100);
-          showToast(`正在上传到「${targetLabel}」... ${pct}%`, 4000);
-          const live = $("uploadLiveWrap");
-          if (live) {
-            live.classList.remove("hidden");
-            live.innerHTML = `<div class="upload-live-card"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px;"><span>📤 正在上传 ${files.length} 个文件到「${esc(targetLabel)}」</span><span>${pct}%</span></div><div class="mini-bar"><div class="mini-bar-fill" style="width:${pct}%"></div></div></div>`;
+      const tryDirect = _canDirectTransfer(targetDir);
+
+      const runUpload = async (directUrl, allowFallback) => {
+        const form = new FormData();
+        form.append("target_dir", targetDir);
+        for (const f of files) form.append("files", f);
+        const xhr = new XMLHttpRequest();
+        const isDirect = Boolean(directUrl);
+        xhr.open("POST", directUrl || "/api/upload");
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            const pct = Math.round((ev.loaded / ev.total) * 100);
+            const tag = isDirect ? "⚡ 同Wi-Fi直连上传" : "正在上传";
+            showToast(`${tag}到「${targetLabel}」... ${pct}%`, 4000);
+            const live = $("uploadLiveWrap");
+            if (live) {
+              live.classList.remove("hidden");
+              live.innerHTML = `<div class="upload-live-card"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px;"><span>${isDirect ? "⚡" : "📤"} ${tag} ${files.length} 个文件到「${esc(targetLabel)}」</span><span>${pct}%</span></div><div class="mini-bar"><div class="mini-bar-fill" style="width:${pct}%"></div></div></div>`;
+            }
           }
-        }
-      };
-      xhr.onload = () => {
-        $("fileInput").value = "";
-        if ($("uploadLiveWrap")) $("uploadLiveWrap").classList.add("hidden");
-        if (xhr.status === 200) {
-          const res = JSON.parse(xhr.responseText);
-          const fname = res.folder_name || targetLabel;
-          showToast(`✅ 已上传 ${res.saved.length} 个文件到「${fname}」`);
-          if (state.activeTab === "activity") loadActivityTab();
-          else refreshActivityBadge();
-          // 若当前正好停留在目标目录，自动刷新目录立即可见刚上传的文件
-          if (state.activeTab === "files" && state.currentPath && !state.isSearchMode &&
-              state.currentPath.toLowerCase() === (res.upload_dir || "").toLowerCase()) {
-            openDir(state.currentPath);
+        };
+        xhr.onload = () => {
+          $("fileInput").value = "";
+          if ($("uploadLiveWrap")) $("uploadLiveWrap").classList.add("hidden");
+          if (xhr.status === 200) {
+            const res = JSON.parse(xhr.responseText);
+            const fname = res.folder_name || targetLabel;
+            showToast(`✅ 已${isDirect ? "⚡直连" : ""}上传 ${res.saved.length} 个文件到「${fname}」`);
+            if (state.activeTab === "activity") loadActivityTab();
+            else refreshActivityBadge();
+            if (state.activeTab === "files" && state.currentPath && !state.isSearchMode &&
+                state.currentPath.toLowerCase() === (res.upload_dir || "").toLowerCase()) {
+              openDir(state.currentPath);
+            }
+          } else if (isDirect && allowFallback) {
+            state.directFast = false;
+            state.directMode = "gateway";
+            setOnlineState(true);
+            runUpload("", false);
+          } else {
+            let errMsg = "上传失败，请重试";
+            try { const d = JSON.parse(xhr.responseText); if (d.detail) errMsg = d.detail; } catch {}
+            showToast(`❌ ${errMsg}`, 3500);
           }
-        } else {
-          let errMsg = "上传失败，请重试";
-          try { const d = JSON.parse(xhr.responseText); if (d.detail) errMsg = d.detail; } catch {}
-          showToast(`❌ ${errMsg}`, 3500);
-        }
+        };
+        xhr.onerror = () => {
+          if (isDirect && allowFallback) {
+            state.directFast = false;
+            state.directMode = "gateway";
+            setOnlineState(true);
+            showToast("已自动切回云端网关继续上传...", 2000);
+            runUpload("", false);
+            return;
+          }
+          $("fileInput").value = "";
+          if ($("uploadLiveWrap")) $("uploadLiveWrap").classList.add("hidden");
+          showToast("网络异常，上传中断");
+        };
+        xhr.send(form);
       };
-      xhr.onerror = () => {
-        $("fileInput").value = "";
-        if ($("uploadLiveWrap")) $("uploadLiveWrap").classList.add("hidden");
-        showToast("网络异常，上传中断");
-      };
-      xhr.send(form);
+
+      if (tryDirect) {
+        try {
+          const r = await fetch("/api/upload-ticket", { method: "POST", credentials: "same-origin" });
+          if (r.ok) {
+            const d = await r.json();
+            if (d && d.token) {
+              runUpload(`${state.pcDirectOrigin}/api/upload?ut=${encodeURIComponent(d.token)}`, true);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+      runUpload("", false);
     });
 
     // ==================== 设置中心（个性化 + 浏览偏好 + QQ/缓存 + 折叠改密） ====================
@@ -6860,7 +7055,10 @@
         showToast("正在检测笔记本是否开机...", 1400);
         try {
           await loadHome();
-          if (!state.standbyMode) showToast("✅ 已恢复连接笔记本 C/D 盘！", 2000);
+          if (!state.standbyMode) {
+        showToast("✅ 已恢复连接电脑硬盘！", 2000);
+        probeDirectChannel(true, false);
+      }
           else showToast("💤 笔记本仍未开机，继续使用上海云盘", 2000);
         } catch (e) {
           showToast(`检测失败：${e.message}`, 2000);
@@ -7084,9 +7282,33 @@
       }
     });
 
+    if ($("onlineBadge")) {
+      $("onlineBadge").style.cursor = "pointer";
+      $("onlineBadge").title = "点击重新探测直连/网关通道";
+      $("onlineBadge").addEventListener("click", (e) => {
+        e.stopPropagation();
+        probeDirectChannel(false, true);
+      });
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && !$("appView").classList.contains("hidden")) {
+        if (Date.now() - (state.directLastProbe || 0) > 5000) {
+          probeDirectChannel(true, false);
+        }
+      }
+    });
+
+    window.addEventListener("online", () => {
+      if (!$("appView").classList.contains("hidden")) {
+        setTimeout(() => probeDirectChannel(true, false), 600);
+      }
+    });
+
     (async () => {
       try {
         const me = await fetch("/api/me").then((r) => r.json());
+        if (me && me.pc_direct_origin) state.pcDirectOrigin = me.pc_direct_origin;
         applySiteBranding(me.site_name, me.site_icon);
         if (me.authenticated) {
           showApp();

@@ -212,6 +212,8 @@ _login_failures: dict[str, list[float]] = {}
 _zip_tokens: dict[str, dict[str, Any]] = {}
 _llbot_fetch_tokens: dict[str, dict[str, Any]] = {}
 _dl_tickets: dict[str, dict[str, Any]] = {}
+_upload_tickets: dict[str, float] = {}
+_ts_peers_cache: dict[str, Any] = {"ts": 0.0, "data": {}}
 _thumb_semaphore = asyncio.Semaphore(6)
 _status_cache: dict[str, Any] = {"ts": 0.0, "data": None}
 _cloud_info_cache: dict[str, Any] = {"ts": 0.0, "data": None}
@@ -1182,6 +1184,94 @@ app = FastAPI(title="PCFileWeb", docs_url=None, redoc_url=None, openapi_url=None
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
+DIRECT_CORS_PREFIXES = ("/api/lan-check", "/api/raw", "/api/upload", "/api/download-zip/")
+
+
+def _is_rfc1918_ip(ip_str: str) -> bool:
+    import ipaddress as _ipaddr
+    s = (ip_str or "").strip().strip("[]")
+    if not s:
+        return False
+    try:
+        ip = _ipaddr.ip_address(s)
+        if not isinstance(ip, _ipaddr.IPv4Address):
+            return False
+        return (
+            ip in _ipaddr.ip_network("192.168.0.0/16")
+            or ip in _ipaddr.ip_network("10.0.0.0/8")
+            or ip in _ipaddr.ip_network("172.16.0.0/12")
+        )
+    except ValueError:
+        return False
+
+
+def _is_allowed_direct_cors_origin(origin: str) -> bool:
+    o = (origin or "").strip().lower()
+    if not o.startswith("https://"):
+        return False
+    parsed = urllib.parse.urlparse(o)
+    host = (parsed.hostname or "").lower()
+    if not host or not host.endswith(".ts.net"):
+        return False
+    ts_data = _tailscale_cache.get("data") or _probe_tailscale_sync(False)
+    my_dns = str(ts_data.get("dns_name") or "").strip().lower().rstrip(".")
+    if my_dns and "." in my_dns:
+        suffix = my_dns[my_dns.find(".") :]  # e.g. ".tailxxxx.ts.net"
+        return host.endswith(suffix)
+    return False
+
+
+def _get_ts_peers_map_sync(force: bool = False) -> dict[str, dict[str, Any]]:
+    now = time.time()
+    if not force and _ts_peers_cache["data"] and now - _ts_peers_cache["ts"] < 4.0:
+        return _ts_peers_cache["data"]
+    peers_map: dict[str, dict[str, Any]] = {}
+    if TAILSCALE_EXE.exists():
+        try:
+            creationflags = 0x08000000 if os.name == "nt" else 0
+            out = subprocess.run(
+                [str(TAILSCALE_EXE), "status", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                creationflags=creationflags,
+            )
+            if out.returncode == 0 and out.stdout:
+                data = json.loads(out.stdout)
+                for p in (data.get("Peer") or {}).values():
+                    if not isinstance(p, dict):
+                        continue
+                    cur_addr = str(p.get("CurAddr") or "").strip()
+                    relay = str(p.get("Relay") or "").strip()
+                    online = bool(p.get("Online"))
+                    for ip in (p.get("TailscaleIPs") or []):
+                        peers_map[str(ip).strip()] = {
+                            "cur_addr": cur_addr,
+                            "relay": relay,
+                            "online": online,
+                        }
+        except Exception:
+            pass
+    _ts_peers_cache["ts"] = now
+    _ts_peers_cache["data"] = peers_map
+    return peers_map
+
+
+def _cleanup_upload_tickets() -> None:
+    now = time.time()
+    expired = [k for k, exp in _upload_tickets.items() if now > exp]
+    for k in expired:
+        _upload_tickets.pop(k, None)
+
+
+def _verify_upload_ticket(ticket: str | None) -> bool:
+    if not ticket:
+        return False
+    _cleanup_upload_tickets()
+    exp = _upload_tickets.get(ticket.strip())
+    return bool(exp and time.time() <= exp)
+
+
 @app.middleware("http")
 async def _tailscale_only_guard(request: Request, call_next):
     if CONFIG.get("tailscale_only", False):
@@ -1195,7 +1285,32 @@ async def _tailscale_only_guard(request: Request, call_next):
             resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
             resp.headers.setdefault("Referrer-Policy", "same-origin")
             return resp
+    origin = (request.headers.get("origin") or "").strip()
+    path = request.url.path or ""
+    cors_ok = bool(
+        origin
+        and any(path.startswith(p) for p in DIRECT_CORS_PREFIXES)
+        and _is_allowed_direct_cors_origin(origin)
+    )
+    if request.method == "OPTIONS" and cors_ok:
+        return Response(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type",
+                "Access-Control-Max-Age": "600",
+                "Vary": "Origin",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "SAMEORIGIN",
+                "Referrer-Policy": "same-origin",
+            },
+        )
     resp = await call_next(request)
+    if cors_ok:
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Disposition, Content-Type"
+        resp.headers["Vary"] = "Origin"
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
@@ -1870,6 +1985,10 @@ def _detect_access_urls() -> dict[str, str]:
 
 @app.get("/api/me")
 async def api_me(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    ts_info = await asyncio.to_thread(_probe_tailscale_sync, False)
+    pc_direct_origin = ""
+    if ts_info.get("serve_https") and ts_info.get("dns_name"):
+        pc_direct_origin = f"https://{ts_info['dns_name']}"
     return {
         "authenticated": _verify_token(pcfileweb_session),
         "site_name": CONFIG.get("site_name") or "PC Mobile Drive",
@@ -1877,7 +1996,52 @@ async def api_me(pcfileweb_session: str | None = Cookie(default=None)) -> dict[s
         "upload_dir": CONFIG.get("upload_dir", str(UPLOAD_DIR)),
         "qq_target_id": int(CONFIG.get("qq_target_id", DEFAULT_QQ_TARGET_ID)),
         "qq_max_file_mb": int(CONFIG.get("qq_max_file_mb", QQ_MAX_FILE_MB)),
+        "pc_direct_origin": pc_direct_origin,
     }
+
+
+@app.get("/api/lan-check")
+async def api_lan_check(request: Request) -> JSONResponse:
+    client_ip = _get_real_client_ip(request)
+    ts_info = await asyncio.to_thread(_probe_tailscale_sync, False)
+    self_ip = str(ts_info.get("self_ip") or "").strip()
+    if client_ip in ("127.0.0.1", "::1") or (self_ip and client_ip == self_ip) or _is_rfc1918_ip(client_ip):
+        return JSONResponse(
+            {"ok": True, "direct": True, "mode": "lan", "label": "同Wi-Fi直连"},
+            headers={"Cache-Control": "no-store"},
+        )
+    peers = await asyncio.to_thread(_get_ts_peers_map_sync, True)
+    pinfo = peers.get(client_ip) or {}
+    cur_addr = str(pinfo.get("cur_addr") or "").strip()
+    if cur_addr:
+        if cur_addr.startswith("["):
+            host_part = cur_addr.split("]", 1)[0].lstrip("[")
+        else:
+            host_part = cur_addr.rsplit(":", 1)[0]
+        if _is_rfc1918_ip(host_part):
+            return JSONResponse(
+                {"ok": True, "direct": True, "mode": "lan", "label": "同Wi-Fi直连"},
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(
+            {"ok": True, "direct": True, "mode": "p2p", "label": "P2P直连"},
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {"ok": True, "direct": False, "mode": "gateway", "label": "云端网关"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/upload-ticket")
+async def api_upload_ticket(
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    _cleanup_upload_tickets()
+    tok = secrets.token_urlsafe(18)
+    _upload_tickets[tok] = time.time() + 600
+    return {"ok": True, "token": tok, "expires_in": 600}
 
 
 @app.get("/api/settings-info")
@@ -3604,9 +3768,11 @@ async def api_set_clipboard(
 async def api_upload(
     files: list[UploadFile] = File(...),
     target_dir: str = Form(default=""),
+    ut: str | None = Query(default=None),
     pcfileweb_session: str | None = Cookie(default=None),
 ) -> JSONResponse:
-    _require_auth(pcfileweb_session)
+    if not _verify_upload_ticket(ut):
+        _require_auth(pcfileweb_session)
     effective_dir = target_dir.strip() or str(CONFIG.get("upload_dir") or str(UPLOAD_DIR))
     if _is_cloud_path(effective_dir):
         rel = _cloud_rel(effective_dir)
