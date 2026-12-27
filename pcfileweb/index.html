@@ -127,8 +127,10 @@
       margin-left: -8px;
       border-radius: 10px;
       min-width: 0;
+      overflow: hidden;
       transition: transform 0.12s ease, background 0.14s ease, color 0.14s ease;
     }
+    #brandText { overflow: hidden; text-overflow: ellipsis; }
     .online-badge {
       display: inline-flex;
       align-items: center;
@@ -509,8 +511,8 @@
       border-radius: 22px;
       padding: 5px;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 5px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
       box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
       transition: transform 0.2s ease, opacity 0.2s ease;
     }
@@ -1442,13 +1444,14 @@
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      touch-action: pan-y;
+      touch-action: none;
     }
     .lb-stage img {
       max-width: 100%;
       max-height: 100%;
       object-fit: contain;
       display: block;
+      touch-action: none;
       transition: opacity 0.18s ease;
     }
     .lb-loading {
@@ -2165,6 +2168,33 @@
       background: var(--soft);
     }
     .timeline-head:first-child { margin-top: 2px; }
+    .raw-tag-pill {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(245, 158, 11, 0.16);
+      color: #d97706;
+      border: 0.5px solid rgba(245, 158, 11, 0.42);
+      margin-right: 4px;
+      vertical-align: 1px;
+    }
+    .grid-tile .raw-grid-badge {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(20, 20, 24, 0.78);
+      color: #fbbf24;
+      border: 0.5px solid rgba(245, 158, 11, 0.55);
+      pointer-events: none;
+    }
     .quick-pin-tag {
       position: absolute;
       top: 8px;
@@ -2613,6 +2643,7 @@
         <div class="controls-right">
           <button class="pill" id="viewToggleBtn" type="button">⊞ 网格</button>
           <button class="pill hidden" id="timelineToggleBtn" type="button">📅 按月</button>
+          <button class="pill" id="fmtGroupToggleBtn" type="button">🧩 按格式</button>
           <button class="pill" id="selectModeBtn" type="button">☑️ 多选</button>
         </div>
       </div>
@@ -2632,10 +2663,11 @@
     </div>
   </div>
 
-  <!-- 3 格磨砂悬浮底栏（首页｜文件｜记录） -->
+  <!-- 4 格磨砂悬浮底栏（首页｜文件｜画廊｜记录） -->
   <nav id="bottomNav" class="bottom-nav nav-hidden" aria-label="主导航">
     <button class="nav-tab active" data-tab="home" type="button">🏠 首页</button>
     <button class="nav-tab" data-tab="files" type="button">📂 文件</button>
+    <a class="nav-tab" href="/gallery" style="text-decoration:none;">🎞️ 画廊</a>
     <button class="nav-tab" data-tab="activity" type="button">📋 记录 <span id="navActBadge" class="nav-badge hidden">0</span></button>
   </nav>
 
@@ -3265,7 +3297,7 @@
       <div class="modal-body">
         <div class="section-title" style="margin-top:0;">输入电脑文件夹路径</div>
         <form id="addShortcutForm" style="margin-bottom:12px;">
-          <input id="addShortcutPath" class="login-input" type="text" placeholder="例如：D:\修图\after ps" required />
+          <input id="addShortcutPath" class="login-input" type="text" placeholder="例如：D:\Photos" required />
           <input id="addShortcutName" class="login-input" type="text" placeholder="显示名称（留空则自动用文件夹名）" />
           <button class="login-btn" type="submit">添加到首页快捷入口</button>
         </form>
@@ -3294,6 +3326,7 @@
       order: "asc",
       viewMode: "list",       // "list" | "grid"
       gridTimeline: safeGetStore("pcfileweb_grid_timeline", "0") === "1",
+      groupByFormat: safeGetStore("pcfileweb_group_fmt", "0") === "1",
       manualViewChoice: null, // null -> auto grid for photo folders
       selectMode: false,
       selectedMap: new Map(), // path -> item
@@ -3327,11 +3360,14 @@
       lbIndex: 0
     };
     const imageMetaCache = new Map();
+    const dirListCache = new Map();
+    const DIR_CACHE_TTL_MS = 30000;
+    function invalidateDirCache() { dirListCache.clear(); }
 
-    // 限并发按需缩略图加载器：最多同时 5 个缩略图请求，平衡加载速度与点击响应
+    // 限并发按需缩略图加载器：最多同时 8 个缩略图请求，平衡加载速度与点击响应
     const thumbQueue = [];
     let thumbActive = 0;
-    const MAX_THUMB_CONCURRENCY = 5;
+    const MAX_THUMB_CONCURRENCY = 8;
     let thumbObserver = null;
 
     function clearThumbQueue() {
@@ -3385,7 +3421,7 @@
             }
           }
           pumpThumbQueue();
-        }, { rootMargin: "160px 0px" });
+        }, { rootMargin: "320px 0px" });
         imgs.forEach((el) => thumbObserver.observe(el));
       } else {
         imgs.forEach((el) => thumbQueue.push(el));
@@ -3702,7 +3738,7 @@
         state.directMode = "self";
         state.directLabel = "⚡ 本机直连";
         setOnlineState(true);
-        if (notifyUser) showToast("⚡ 当前已直接连接电脑通道", 1800);
+        if (notifyUser) showToast("⚡ 当前已直接连接笔记本通道", 1800);
         return true;
       }
       state.directLastProbe = Date.now();
@@ -3731,6 +3767,7 @@
         state.directLabel = "☁️ 云端网关";
         setOnlineState(true);
         if (allowRetry) {
+          // 首次握手会触发 Tailscale 局域网直连升级，1.8 秒后静默复测一次
           setTimeout(() => {
             if (!state.standbyMode && !$("appView").classList.contains("hidden")) {
               probeDirectChannel(false, false);
@@ -3756,7 +3793,7 @@
       try {
         const s = await api("/api/pc-status");
         setOnlineState(true);
-        if ($("pcHostTitle")) $("pcHostTitle").textContent = s.standby_mode ? "☁️ 云主机" : "🖥️ 主机状态";
+        if ($("pcHostTitle")) $("pcHostTitle").textContent = s.standby_mode ? "☁️ 上海云主机" : "🖥️ 主机状态";
         if (typeof s.uptime_seconds === "number") {
           $("pcUptimeText").textContent = fmtUptime(s.uptime_seconds);
         }
@@ -3835,6 +3872,8 @@
         throw new Error(data.detail || "未登录");
       }
       if (!resp.ok) throw new Error(data.detail || `请求失败 (${resp.status})`);
+      const m = String((opts && opts.method) || "GET").toUpperCase();
+      if (m !== "GET" && m !== "HEAD") invalidateDirCache();
       return data;
     }
 
@@ -3909,13 +3948,18 @@
       const tb = $("timelineToggleBtn");
       if (tb) {
         tb.classList.toggle("hidden", !isGrid);
-        tb.classList.toggle("active", state.gridTimeline);
-        tb.textContent = state.gridTimeline ? "📅 按月中" : "📅 按月";
+        tb.classList.toggle("active", state.gridTimeline && !state.groupByFormat);
+        tb.textContent = (state.gridTimeline && !state.groupByFormat) ? "📅 按月中" : "📅 按月";
+      }
+      const fb = $("fmtGroupToggleBtn");
+      if (fb) {
+        fb.classList.toggle("active", state.groupByFormat);
+        fb.textContent = state.groupByFormat ? "🧩 按格式中" : "🧩 按格式";
       }
     }
 
     function renderShortcutsGrid() {
-      const qIcons = { "桌面": "🖥️", "下载": "⬇️", "文档": "📚" };
+      const qIcons = { "桌面": "🖥️", "AI 工作区": "🤖", "下载": "⬇️", "文档": "📚" };
       const editing = state.editingShortcuts;
       const btn = $("editShortcutsBtn");
       if (btn) {
@@ -4308,7 +4352,7 @@
       $("addShortcutPath").value = "";
       $("addShortcutName").value = "";
       const cloudPresets = [
-        { path: "cloud://助手的成长", name: "☁️ 助手的成长" },
+        
         { path: "cloud://表情包", name: "☁️ 表情包" },
         { path: "cloud://QQ接收文件", name: "☁️ QQ接收文件" },
       ].filter((p) => !isFavorited(p.path));
@@ -4334,6 +4378,33 @@
       $("addShortcutMask").classList.add("show");
     }
 
+    let openDirSeq = 0;
+    function _applyDirPayload(data, path) {
+      state.items = data.items || [];
+      state.parentPath = data.parent || "";
+      pushRecentDir(data.path || path);
+      $("upDirBtn").textContent = state.parentPath ? "← 上一级" : "← 盘符";
+      updateFavBtn();
+      renderBreadcrumbs(data.breadcrumbs || []);
+
+      // 按设置中的默认目录视图偏好决定（用户在本页手动切换过则优先本次选择）
+      if (state.manualViewChoice !== null) {
+        state.viewMode = state.manualViewChoice;
+      } else if (state.prefView === "grid" || state.prefView === "list") {
+        state.viewMode = state.prefView;
+      } else {
+        const isPhotoFolder = data.image_count >= 3 && data.file_count > 0 && (data.image_count / data.file_count) >= 0.5;
+        state.viewMode = isPhotoFolder ? "grid" : "list";
+      }
+      updateViewToggleBtn();
+      updateSortPills();
+
+      const imgHint = data.image_count > 0 ? ` · ${data.image_count} 张图片` : "";
+      $("dirStatus").textContent = `共 ${data.total} 项${imgHint}`;
+      renderTypeFilters();
+      renderContent(getDisplayedItems());
+    }
+
     async function openDir(path) {
       clearThumbQueue();
       exitSelectMode();
@@ -4345,74 +4416,102 @@
       $("searchInput").value = "";
       $("clearSearchBtn").classList.remove("show");
       setActiveTab("files");
-      $("contentArea").innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>正在加载目录...</div>`;
-      try {
-        const q = new URLSearchParams({
-          path,
-          sort: state.sort,
-          order: state.order,
-          show_hidden: state.showHidden ? "true" : "false"
-        });
-        const data = await api(`/api/list?${q.toString()}`);
-        state.items = data.items || [];
-        state.parentPath = data.parent || "";
-        pushRecentDir(data.path || path);
-        $("upDirBtn").textContent = state.parentPath ? "← 上一级" : "← 盘符";
-        updateFavBtn();
-        renderBreadcrumbs(data.breadcrumbs || []);
-
-        // 按设置中的默认目录视图偏好决定（用户在本页手动切换过则优先本次选择）
-        if (state.manualViewChoice !== null) {
-          state.viewMode = state.manualViewChoice;
-        } else if (state.prefView === "grid" || state.prefView === "list") {
-          state.viewMode = state.prefView;
-        } else {
-          const isPhotoFolder = data.image_count >= 3 && data.file_count > 0 && (data.image_count / data.file_count) >= 0.5;
-          state.viewMode = isPhotoFolder ? "grid" : "list";
-        }
-        updateViewToggleBtn();
-        updateSortPills();
-
-        const imgHint = data.image_count > 0 ? ` · ${data.image_count} 张图片` : "";
-        $("dirStatus").textContent = `共 ${data.total} 项${imgHint}`;
-        renderTypeFilters();
-        renderContent(getDisplayedItems());
+      const seq = ++openDirSeq;
+      const q = new URLSearchParams({
+        path,
+        sort: state.sort,
+        order: state.order,
+        show_hidden: state.showHidden ? "true" : "false"
+      });
+      const cacheKey = q.toString();
+      const cached = dirListCache.get(cacheKey);
+      const hasFreshCache = Boolean(cached && (Date.now() - cached.ts) < DIR_CACHE_TTL_MS);
+      if (cached) {
+        _applyDirPayload(cached.data, path);
         window.scrollTo({ top: 0 });
+      } else {
+        $("contentArea").innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>正在加载目录...</div>`;
+      }
+      try {
+        const data = await api(`/api/list?${cacheKey}`);
+        if (seq !== openDirSeq) return;
+        const sig = `${data.total}|${(data.items || []).map((x) => `${x.name}:${x.size}:${x.mtime}`).join(",")}`;
+        if (dirListCache.size >= 40) {
+          const oldest = dirListCache.keys().next().value;
+          if (oldest !== undefined) dirListCache.delete(oldest);
+        }
+        dirListCache.set(cacheKey, { ts: Date.now(), data, sig });
+        if (!cached || cached.sig !== sig) {
+          _applyDirPayload(data, path);
+          if (!cached) window.scrollTo({ top: 0 });
+        }
       } catch (e) {
-        $("contentArea").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+        if (seq !== openDirSeq) return;
+        if (!cached) $("contentArea").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
       }
     }
 
+    const RAW_FILE_EXTS = new Set([".nef", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef"]);
+    function _fileExtLow(item) {
+      if (item && item.ext) return String(item.ext).toLowerCase();
+      const n = String((item && item.name) || "");
+      const d = n.lastIndexOf(".");
+      return d >= 0 ? n.slice(d).toLowerCase() : "";
+    }
+    function _isRawPhotoItem(item) {
+      return Boolean(item && !item.is_dir && RAW_FILE_EXTS.has(_fileExtLow(item)));
+    }
     function _itemFilterGroup(item) {
       if (item.is_dir) return "dir";
-      if (item.kind === "image") return "image";
+      if (item.kind === "image") return _isRawPhotoItem(item) ? "raw" : "nonraw_img";
       if (item.kind === "video") return "video";
       if (item.kind === "pdf" || item.kind === "text" || item.kind === "docx" || item.kind === "office") return "doc";
       return "other";
+    }
+    function _itemFormatBucket(item) {
+      const ext = _fileExtLow(item);
+      if (RAW_FILE_EXTS.has(ext)) return { key: "raw", label: "🎞️ NEF / RAW 原始底片", order: 1 };
+      if (ext === ".jpg" || ext === ".jpeg") return { key: "jpg", label: "🖼️ 非 NEF 照片 · JPG / JPEG", order: 2 };
+      if (ext === ".png") return { key: "png", label: "🎨 非 NEF 照片 · PNG", order: 3 };
+      if (item.kind === "image") return { key: "other_img", label: "✨ 非 NEF 照片 · 其他图片", order: 4 };
+      if (item.kind === "video") return { key: "video", label: "🎬 视频文件", order: 5 };
+      if (item.kind === "pdf" || item.kind === "text" || item.kind === "docx" || item.kind === "office") return { key: "doc", label: "📄 文档与笔记", order: 6 };
+      return { key: "other", label: "📦 其他文件", order: 7 };
     }
 
     function renderTypeFilters() {
       const row = $("typeFilterRow");
       if (!row) return;
-      const counts = { image: 0, video: 0, doc: 0, other: 0 };
+      const counts = { raw: 0, nonraw_img: 0, jpg: 0, png: 0, video: 0, doc: 0, other: 0 };
       for (const it of state.items) {
         if (it.is_dir) continue;
         const g = _itemFilterGroup(it);
         if (counts[g] !== undefined) counts[g]++;
+        if (g === "nonraw_img") {
+          const e = _fileExtLow(it);
+          if (e === ".jpg" || e === ".jpeg") counts.jpg++;
+          else if (e === ".png") counts.png++;
+        }
       }
-      const present = Object.entries(counts).filter(([, n]) => n > 0);
-      if (present.length <= 1) {
+      const hasRawSplit = counts.raw > 0;
+      const distinctMain = [counts.raw > 0, counts.nonraw_img > 0, counts.video > 0, counts.doc > 0, counts.other > 0].filter(Boolean).length;
+      const mixedImgOnly = counts.jpg > 0 && counts.png > 0;
+      if (distinctMain <= 1 && !hasRawSplit && !mixedImgOnly) {
         row.classList.add("hidden");
         row.innerHTML = "";
         return;
       }
-      const defs = [
-        { k: "all", label: `全部 (${state.items.length})` },
-        { k: "image", label: `🖼️ 图片 (${counts.image})`, n: counts.image },
-        { k: "video", label: `🎬 视频 (${counts.video})`, n: counts.video },
-        { k: "doc", label: `📄 文档 (${counts.doc})`, n: counts.doc },
-        { k: "other", label: `📦 其他 (${counts.other})`, n: counts.other },
-      ].filter((x) => x.k === "all" || x.n > 0);
+      const defs = [{ k: "all", label: `全部 (${state.items.length})` }];
+      if (counts.raw > 0) defs.push({ k: "raw", label: `🎞️ NEF / RAW (${counts.raw})` });
+      if (counts.nonraw_img > 0) defs.push({ k: "nonraw_img", label: hasRawSplit ? `🖼️ 非 NEF 照片 (${counts.nonraw_img})` : `🖼️ 图片 (${counts.nonraw_img})` });
+      if (counts.jpg > 0 && counts.png > 0) {
+        defs.push({ k: "jpg", label: `JPG (${counts.jpg})` });
+        defs.push({ k: "png", label: `PNG (${counts.png})` });
+      }
+      if (counts.video > 0) defs.push({ k: "video", label: `🎬 视频 (${counts.video})` });
+      if (counts.doc > 0) defs.push({ k: "doc", label: `📄 文档 (${counts.doc})` });
+      if (counts.other > 0) defs.push({ k: "other", label: `📦 其他 (${counts.other})` });
+      if (!defs.some((d) => d.k === state.typeFilter)) state.typeFilter = "all";
       row.innerHTML = defs.map((d) => `
         <button class="pill${state.typeFilter === d.k ? " active" : ""}" type="button" data-type-filter="${d.k}" style="flex-shrink:0;padding:4px 10px;font-size:12px;">${d.label}</button>
       `).join("");
@@ -4433,7 +4532,13 @@
     function getDisplayedItems() {
       let list = state.items;
       if (state.typeFilter && state.typeFilter !== "all") {
-        list = list.filter((x) => x.is_dir || _itemFilterGroup(x) === state.typeFilter);
+        if (state.typeFilter === "jpg") {
+          list = list.filter((x) => x.is_dir || _fileExtLow(x) === ".jpg" || _fileExtLow(x) === ".jpeg");
+        } else if (state.typeFilter === "png") {
+          list = list.filter((x) => x.is_dir || _fileExtLow(x) === ".png");
+        } else {
+          list = list.filter((x) => x.is_dir || _itemFilterGroup(x) === state.typeFilter);
+        }
       }
       if (state.isSearchMode) return list;
       const kw = $("searchInput").value.trim().toLowerCase();
@@ -4456,13 +4561,14 @@
     }
 
     function renderList(items) {
-      const rows = items.map((item, idx) => {
+      const buildRowHtml = (item, idx) => {
         const isSel = state.selectedMap.has(item.path);
         const sub = item.is_dir
           ? (item.parent ? esc(item.parent) : `文件夹 · ${fmtTime(item.mtime)}`)
           : `${fmtSize(item.size)} · ${fmtTime(item.mtime)}${item.parent ? " · " + esc(item.parent) : ""}`;
         const dlUrl = `/api/raw?path=${encodeURIComponent(item.path)}&download=1`;
-        const thumbUrl = `/api/thumb?path=${encodeURIComponent(item.path)}&w=120`;
+        const thumbVer = `${item.mtime || 0}_${item.size || 0}`;
+        const thumbUrl = `/api/thumb?path=${encodeURIComponent(item.path)}&w=120&v=${thumbVer}`;
         const isPcVideo = !item.is_dir && item.kind === "video" && !String(item.path || "").startsWith("cloud://");
         const visual = (!item.is_dir && item.kind === "image")
           ? `<img class="thumb-mini" data-thumb-src="${thumbUrl}" alt="" />`
@@ -4487,21 +4593,45 @@
                </div>`;
 
         const isLast = state.lastActivePath === item.path;
+        const rawBadge = _isRawPhotoItem(item) ? `<span class="raw-tag-pill">${esc(_fileExtLow(item).slice(1).toUpperCase())}</span>` : "";
         return `
           <div class="row${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-path="${esc(item.path)}">
             <div class="row-main" data-item-idx="${idx}">
               ${checkHtml}
               ${visual}
               <div class="file-info">
-                <div class="file-name">${esc(item.name)}</div>
+                <div class="file-name">${rawBadge}${esc(item.name)}</div>
                 <div class="file-meta">${sub}</div>
               </div>
             </div>
             ${actionsHtml}
           </div>`;
-      }).join("");
+      };
 
-      $("contentArea").innerHTML = `<div class="list-card">${rows}</div>`;
+      if (state.groupByFormat) {
+        const dirs = [];
+        const groups = new Map();
+        items.forEach((it, idx) => {
+          if (it.is_dir) { dirs.push({ it, idx }); return; }
+          const b = _itemFormatBucket(it);
+          if (!groups.has(b.key)) groups.set(b.key, { ...b, items: [] });
+          groups.get(b.key).items.push({ it, idx });
+        });
+        let html = "";
+        if (dirs.length) {
+          html += `<div class="timeline-head"><span>📁 文件夹</span><span>${dirs.length} 项</span></div>`;
+          html += `<div class="list-card">${dirs.map(({ it, idx }) => buildRowHtml(it, idx)).join("")}</div>`;
+        }
+        const sortedGroups = Array.from(groups.values()).sort((a, b) => a.order - b.order);
+        html += sortedGroups.map((g) => `
+          <div class="timeline-head"><span>${esc(g.label)}</span><span>${g.items.length} 项</span></div>
+          <div class="list-card">${g.items.map(({ it, idx }) => buildRowHtml(it, idx)).join("")}</div>
+        `).join("");
+        $("contentArea").innerHTML = html;
+        return;
+      }
+
+      $("contentArea").innerHTML = `<div class="list-card">${items.map((item, idx) => buildRowHtml(item, idx)).join("")}</div>`;
     }
 
     function renderGrid(items) {
@@ -4528,19 +4658,21 @@
           : "";
         const isLast = state.lastActivePath === it.path;
         if (it.kind === "image") {
-          const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240`;
+          const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240&v=${it.mtime || 0}_${it.size || 0}`;
+          const rawBadge = _isRawPhotoItem(it) ? `<span class="raw-grid-badge">${esc(_fileExtLow(it).slice(1).toUpperCase())}</span>` : "";
           return `
             <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
-              <img data-thumb-src="${thumbUrl}" alt="${esc(it.name)}" />
+              <img data-thumb-src="${thumbUrl}" decoding="async" alt="${esc(it.name)}" />
+              ${rawBadge}
               <div class="tile-badge">${esc(it.name)}</div>
               ${checkHtml}
             </div>`;
         }
         if (it.kind === "video" && !String(it.path || "").startsWith("cloud://")) {
-          const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240`;
+          const thumbUrl = `/api/thumb?path=${encodeURIComponent(it.path)}&w=240&v=${it.mtime || 0}_${it.size || 0}`;
           return `
             <div class="grid-tile${isSel ? " selected" : ""}${isLast ? " last-viewed" : ""}" data-item-idx="${idx}" data-item-path="${esc(it.path)}">
-              <img data-thumb-src="${thumbUrl}" data-vid-fallback="1" alt="${esc(it.name)}" />
+              <img data-thumb-src="${thumbUrl}" decoding="async" data-vid-fallback="1" alt="${esc(it.name)}" />
               <span class="vid-grid-badge">▶ ${fmtSize(it.size)}</span>
               <div class="tile-badge">${esc(it.name)}</div>
               ${checkHtml}
@@ -4558,7 +4690,19 @@
       };
 
       if (files.length) {
-        if (state.gridTimeline) {
+        if (state.groupByFormat) {
+          const groups = new Map();
+          files.forEach((entry) => {
+            const b = _itemFormatBucket(entry.it);
+            if (!groups.has(b.key)) groups.set(b.key, { ...b, items: [] });
+            groups.get(b.key).items.push(entry);
+          });
+          const sortedGroups = Array.from(groups.values()).sort((a, b) => a.order - b.order);
+          html += sortedGroups.map((g) => `
+            <div class="timeline-head"><span>${esc(g.label)}</span><span>${g.items.length} 项</span></div>
+            <div class="media-grid">${g.items.map(renderTile).join("")}</div>
+          `).join("");
+        } else if (state.gridTimeline) {
           const groups = new Map();
           files.forEach((entry) => {
             const ts = Number(entry.it.mtime || 0);
@@ -4644,10 +4788,14 @@
       showLightboxAt(state.lbIndex, false);
     }
 
+    let lbLoadSeq = 0;
+    let lbSpinTimer = null;
     async function showLightboxAt(index, forceOriginal = false) {
       if (!state.lbImages.length) return;
       index = Math.max(0, Math.min(index, state.lbImages.length - 1));
       state.lbIndex = index;
+      const seq = ++lbLoadSeq;
+      clearTimeout(lbSpinTimer);
       const item = state.lbImages[index];
       state.lastActivePath = item.path;
       resetLbZoom(false);
@@ -4658,32 +4806,47 @@
       $("lbMeta").textContent = `${fmtSize(item.size)} · ${fmtTime(item.mtime)}`;
 
       const isSvg = (item.ext || "").toLowerCase() === ".svg";
-      const useOrig = forceOriginal || isSvg || state.prefQuality === "orig";
-      const thumbW = state.prefQuality === "800" ? 800 : 1280;
+      const isRaw = _isRawPhotoItem(item);
+      const useOrig = !isRaw && (forceOriginal || isSvg || state.prefQuality === "orig");
+      const thumbW = isRaw ? (forceOriginal ? 2048 : 1400) : (state.prefQuality === "800" ? 800 : 1280);
+      const ver = `${item.mtime || 0}_${item.size || 0}`;
       const hdPreviewUrl = useOrig
         ? `/api/raw?path=${encodeURIComponent(item.path)}&download=0`
-        : `/api/thumb?path=${encodeURIComponent(item.path)}&w=${thumbW}`;
+        : `/api/thumb?path=${encodeURIComponent(item.path)}&w=${thumbW}&v=${ver}`;
       const origUrl = `/api/raw?path=${encodeURIComponent(item.path)}&download=0`;
       const dlUrl = `/api/raw?path=${encodeURIComponent(item.path)}&download=1`;
       $("lbDownloadBtn").href = dlUrl;
-      $("lbOrigBtn").classList.toggle("hidden", useOrig || item.size < 450 * 1024);
+      $("lbOrigBtn").classList.toggle("hidden", useOrig || (isRaw && forceOriginal) || item.size < 450 * 1024);
+
+      const preloadNeighbor = (nb) => {
+        if (!nb || (nb.ext || "").toLowerCase() === ".svg") return;
+        const nbRaw = _isRawPhotoItem(nb);
+        const nbVer = `${nb.mtime || 0}_${nb.size || 0}`;
+        const pre = new Image();
+        pre.decoding = "async";
+        pre.src = (!nbRaw && state.prefQuality === "orig")
+          ? `/api/raw?path=${encodeURIComponent(nb.path)}&download=0`
+          : `/api/thumb?path=${encodeURIComponent(nb.path)}&w=${nbRaw ? 1400 : thumbW}&v=${nbVer}`;
+      };
 
       const img = $("lbImg");
-      $("lbLoading").classList.remove("hidden");
-      img.style.opacity = "0.25";
+      $("lbLoading").classList.add("hidden");
+      lbSpinTimer = setTimeout(() => {
+        if (seq === lbLoadSeq) $("lbLoading").classList.remove("hidden");
+      }, 220);
+      img.style.opacity = "0.85";
       img.onload = () => {
+        if (seq !== lbLoadSeq) return;
+        clearTimeout(lbSpinTimer);
         $("lbLoading").classList.add("hidden");
         img.style.opacity = "1";
-        // 顺手后台静默预加载下一张预览，左滑秒出
-        const nextItem = state.lbImages[index + 1];
-        if (nextItem && (nextItem.ext || "").toLowerCase() !== ".svg") {
-          const pre = new Image();
-          pre.src = state.prefQuality === "orig"
-            ? `/api/raw?path=${encodeURIComponent(nextItem.path)}&download=0`
-            : `/api/thumb?path=${encodeURIComponent(nextItem.path)}&w=${thumbW}`;
-        }
+        // 后台双向静默预加载前后两张预览，左滑右滑都秒出
+        preloadNeighbor(state.lbImages[index + 1]);
+        preloadNeighbor(state.lbImages[index - 1]);
       };
       img.onerror = () => {
+        if (seq !== lbLoadSeq) return;
+        clearTimeout(lbSpinTimer);
         $("lbLoading").classList.add("hidden");
         img.style.opacity = "1";
         showToast("图片加载失败，可直接点「下载」或「发QQ」");
@@ -4698,7 +4861,7 @@
           meta = await api(`/api/image-meta?path=${encodeURIComponent(item.path)}`);
           imageMetaCache.set(item.path, meta);
         }
-        if (state.lbImages[state.lbIndex]?.path === item.path) {
+        if (seq === lbLoadSeq && state.lbImages[state.lbIndex]?.path === item.path) {
           const dim = meta.width && meta.height ? `${meta.width}×${meta.height} · ` : "";
           const qTag = useOrig ? " (原图)" : (thumbW === 800 ? " (省流)" : "");
           const dateTag = meta.taken_at ? ` · 📷 ${meta.taken_at.slice(0, 10).replace(/:/g, "-")}` : "";
@@ -4766,17 +4929,27 @@
       observeLazyThumbs();
     }
 
+    // 彻底拦截 iOS Safari 原生双指缩放整页（只让灯箱缩放照片本身）
+    ["gesturestart", "gesturechange", "gestureend"].forEach((evt) => {
+      document.addEventListener(evt, (e) => { e.preventDefault(); }, { passive: false });
+    });
+    document.addEventListener("touchmove", (e) => {
+      if (e.touches.length >= 2) e.preventDefault();
+    }, { passive: false });
+
     // 灯箱手势：1x 左右滑切图 | 双击 2.4x 放大 | 双指捏合 1x~4x 缩放 | 放大后单指平滑拖动
     let touchStartX = 0, touchStartY = 0, touchMoved = false;
-    let dragBaseX = 0, dragBaseY = 0, isPanning = false;
+    let dragBaseX = 0, dragBaseY = 0, isPanning = false, isLbSwiping = false;
     let pinchStartDist = 0, pinchStartZoom = 1, isPinching = false;
     let lastTapTime = 0, lastTapX = 0, lastTapY = 0;
 
     $("lbStage").addEventListener("touchstart", (e) => {
       if (e.target.closest(".lb-nav")) return;
-      if (e.touches.length === 2) {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
         isPinching = true;
         isPanning = false;
+        isLbSwiping = false;
         touchMoved = true;
         pinchStartDist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
@@ -4787,6 +4960,7 @@
       }
       if (e.touches.length !== 1) return;
       isPinching = false;
+      isLbSwiping = false;
       touchStartX = e.touches[0].clientX;
       touchStartY = e.touches[0].clientY;
       touchMoved = false;
@@ -4797,7 +4971,7 @@
       } else {
         isPanning = false;
       }
-    }, { passive: true });
+    }, { passive: false });
 
     $("lbStage").addEventListener("touchmove", (e) => {
       if (isPinching && e.touches.length === 2) {
@@ -4826,12 +5000,32 @@
         e.preventDefault();
         [lbPanX, lbPanY] = clampLbPan(dragBaseX + dx, dragBaseY + dy);
         applyLbTransform(false);
+      } else if (lbZoom === 1) {
+        if (!isLbSwiping && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          isLbSwiping = true;
+        }
+        if (isLbSwiping) {
+          e.preventDefault();
+          const atEdge = (dx > 0 && state.lbIndex <= 0) || (dx < 0 && state.lbIndex >= state.lbImages.length - 1);
+          const damp = atEdge ? 0.18 : 0.48;
+          const img = $("lbImg");
+          img.style.transition = "none";
+          img.style.transform = `translate3d(${(dx * damp).toFixed(1)}px, 0, 0)`;
+        }
       }
     }, { passive: false });
 
     $("lbStage").addEventListener("touchend", (e) => {
       if (e.target.closest(".lb-nav")) return;
       if (isPinching) {
+        if (e.touches.length === 1) {
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+          dragBaseX = lbPanX;
+          dragBaseY = lbPanY;
+          isPanning = lbZoom > 1;
+          return;
+        }
         if (e.touches.length < 2) {
           isPinching = false;
           if (lbZoom < 1.08) resetLbZoom(true);
@@ -4844,10 +5038,22 @@
       const endY = e.changedTouches[0].clientY;
       const dx = endX - touchStartX;
       const dy = endY - touchStartY;
+      if (isLbSwiping) {
+        isLbSwiping = false;
+        const img = $("lbImg");
+        img.style.transition = "transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1)";
+        img.style.transform = "";
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          if (dx < 0 && state.lbIndex < state.lbImages.length - 1) { showLightboxAt(state.lbIndex + 1); return; }
+          if (dx > 0 && state.lbIndex > 0) { showLightboxAt(state.lbIndex - 1); return; }
+        }
+        return;
+      }
 
       if (!touchMoved) {
         const now = Date.now();
         if (now - lastTapTime < 300 && Math.hypot(endX - lastTapX, endY - lastTapY) < 40) {
+          e.preventDefault();
           lastTapTime = 0;
           toggleLbZoom(endX, endY);
         } else {
@@ -4862,7 +5068,7 @@
         if (dx < 0 && state.lbIndex < state.lbImages.length - 1) showLightboxAt(state.lbIndex + 1);
         else if (dx > 0 && state.lbIndex > 0) showLightboxAt(state.lbIndex - 1);
       }
-    }, { passive: true });
+    }, { passive: false });
 
     $("lbStage").addEventListener("dblclick", (e) => {
       if (e.target.closest(".lb-nav")) return;
@@ -5516,6 +5722,7 @@
       const size = Number(opts.size || 0);
       const url = opts.url;
       const useDirect = _canDirectTransfer(opts.filePath);
+      // 非 iOS 设备直接走浏览器标准下载（同 Wi-Fi 时自动切笔记本局域网直连高速下载）
       if (!IS_IOS) {
         let dlHref = url;
         if (useDirect) {
@@ -5610,6 +5817,7 @@
         }
       }
 
+      // 超大文件（>80MB）不读入 WebView 内存，直接引导原生浏览器下载
       if (size > IOS_BLOB_LIMIT) {
         const tInfo = await ticketPromise;
         const speedTag = tInfo.direct ? "⚡ 同Wi-Fi局域网直连高速下载" : "跳 Safari 高速下载";
@@ -5628,6 +5836,7 @@
         return;
       }
 
+      // ≤80MB：流式拉取 + 进度条 + 唤起 iOS 原生 Share Sheet（同 Wi-Fi 时自动走局域网直连加速）
       $("dlProgWrap").classList.remove("hidden");
       $("dlProgFill").style.width = "4%";
       $("dlProgText").textContent = useDirect ? "⚡ 同Wi-Fi直连拉取中..." : "正在拉取文件...";
@@ -5644,6 +5853,7 @@
             if (!resp.ok) throw new Error(`direct ${resp.status}`);
           } catch (directErr) {
             if (directErr && directErr.name === "AbortError") throw directErr;
+            // 若刚走出 Wi-Fi 范围导致直连失败，自动静默回落云端网关
             state.directFast = false;
             state.directMode = "gateway";
             setOnlineState(true);
@@ -6281,7 +6491,24 @@
     if ($("timelineToggleBtn")) {
       $("timelineToggleBtn").addEventListener("click", () => {
         state.gridTimeline = !state.gridTimeline;
+        if (state.gridTimeline) {
+          state.groupByFormat = false;
+          safeSetStore("pcfileweb_group_fmt", "0");
+        }
         safeSetStore("pcfileweb_grid_timeline", state.gridTimeline ? "1" : "0");
+        updateViewToggleBtn();
+        renderContent(getDisplayedItems());
+      });
+    }
+
+    if ($("fmtGroupToggleBtn")) {
+      $("fmtGroupToggleBtn").addEventListener("click", () => {
+        state.groupByFormat = !state.groupByFormat;
+        if (state.groupByFormat) {
+          state.gridTimeline = false;
+          safeSetStore("pcfileweb_grid_timeline", "0");
+        }
+        safeSetStore("pcfileweb_group_fmt", state.groupByFormat ? "1" : "0");
         updateViewToggleBtn();
         renderContent(getDisplayedItems());
       });
@@ -7641,7 +7868,7 @@
       if (nextVal && isPlainLan) {
         const ok = await askConfirm(
           "确认开启专网限制？",
-          "你当前正通过普通局域网 IP 访问，开启后本页会立刻被拦截，需要改用 Tailscale 域名或 100.x.x.x IP 访问。",
+          "你当前正通过普通局域网 IP 访问，开启后本页会立刻被拦截，需要改用 https://your-host.ts.net 访问。",
           "确认开启"
         );
         if (!ok) return;
@@ -7674,7 +7901,7 @@
         try {
           await loadHome();
           if (!state.standbyMode) {
-        showToast("✅ 已恢复连接电脑硬盘！", 2000);
+        showToast("✅ 已恢复连接笔记本 C/D 盘！", 2000);
         probeDirectChannel(true, false);
       }
           else showToast("💤 笔记本仍未开机，继续使用云端网盘", 2000);

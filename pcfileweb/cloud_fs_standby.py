@@ -1,6 +1,8 @@
 import base64
+import gzip
 import hashlib
 import hmac
+import io
 import json
 import mimetypes
 import os
@@ -15,6 +17,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import OrderedDict
 from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,6 +93,810 @@ def _xlsx_col_to_index(cell_ref: str) -> int:
         else:
             break
     return max(0, idx - 1)
+
+
+GALLERY_DIR = ROOT / "摄影画廊"
+GALLERY_CACHE_DIR = WEB_DIR / ".gallery_cache"
+RAW_IMAGE_EXTS = {".nef", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef"}
+GALLERY_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".avif"} | RAW_IMAGE_EXTS
+_gallery_exif_mem: dict | None = None
+_gallery_meta_mem: dict | None = None
+_gallery_lock = threading.RLock()
+_prewarm_lock = threading.Lock()
+_prewarm_queue: list[Path] = []
+_prewarm_running = False
+
+
+def _rat_to_float(val) -> float | None:
+    try:
+        if isinstance(val, tuple) and len(val) == 2 and val[1]:
+            return float(val[0]) / float(val[1])
+        return float(val)
+    except Exception:
+        return None
+
+
+def _apply_pil_orientation(im, orient: int):
+    from PIL import Image
+
+    if orient == 2:
+        return im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    if orient == 3:
+        return im.transpose(Image.Transpose.ROTATE_180)
+    if orient == 4:
+        return im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    if orient == 5:
+        return im.transpose(Image.Transpose.TRANSPOSE)
+    if orient == 6:
+        return im.transpose(Image.Transpose.ROTATE_270)
+    if orient == 7:
+        return im.transpose(Image.Transpose.TRANSVERSE)
+    if orient == 8:
+        return im.transpose(Image.Transpose.ROTATE_90)
+    return im
+
+
+def _parse_raw_tiff_meta_and_preview_loc(fpath: Path) -> tuple[dict, int, tuple[int, int] | None]:
+    """Zero-dependency 0.4ms TIFF/EXIF + embedded JPEG offset parser for NEF/DNG/CR2/ARW."""
+    fsize = fpath.stat().st_size
+    with fpath.open("rb") as f:
+        hdr = f.read(min(fsize, 512 * 1024))
+    n = len(hdr)
+    if n < 16 or hdr[:2] not in (b"II", b"MM"):
+        return {}, 1, None
+    le = hdr[:2] == b"II"
+    u16 = "<H" if le else ">H"
+    u32 = "<I" if le else ">I"
+    e_fmt = "<HHI" if le else ">HHI"
+
+    def read_bytes_at(off: int, length: int) -> bytes:
+        if off < 0 or length <= 0 or off + length > fsize:
+            return b""
+        if off + length <= n:
+            return hdr[off : off + length]
+        with fpath.open("rb") as f2:
+            f2.seek(off)
+            return f2.read(length)
+
+    def read_ifd(off: int) -> tuple[dict, int]:
+        if off <= 0 or off + 2 > fsize:
+            return {}, 0
+        raw_cnt = read_bytes_at(off, 2)
+        if len(raw_cnt) < 2:
+            return {}, 0
+        cnt = struct.unpack(u16, raw_cnt)[0]
+        if cnt > 512:
+            return {}, 0
+        raw_entries = read_bytes_at(off + 2, cnt * 12 + 4)
+        tags = {}
+        sz_map = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
+        for i in range(cnt):
+            e = i * 12
+            if e + 12 > len(raw_entries):
+                break
+            tag, typ, num = struct.unpack_from(e_fmt, raw_entries, e)
+            val_slice = raw_entries[e + 8 : e + 12]
+            tot = sz_map.get(typ, 1) * num
+            if tot <= 4:
+                data = val_slice[:tot]
+            else:
+                ptr = struct.unpack(u32, val_slice)[0]
+                data = read_bytes_at(ptr, min(tot, 4096))
+            if typ == 2:
+                tags[tag] = data.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+            elif typ == 3 and len(data) >= 2:
+                vals = [struct.unpack_from(u16, data, k * 2)[0] for k in range(min(num, len(data) // 2))]
+                tags[tag] = vals[0] if len(vals) == 1 else vals
+            elif typ == 4 and len(data) >= 4:
+                vals = [struct.unpack_from(u32, data, k * 4)[0] for k in range(min(num, len(data) // 4))]
+                tags[tag] = vals[0] if len(vals) == 1 else vals
+            elif typ == 5 and len(data) >= 8:
+                num_v, den_v = struct.unpack_from(u32 + u32[1], data, 0)
+                tags[tag] = (num_v / den_v) if den_v else None
+        nxt = struct.unpack_from(u32, raw_entries, cnt * 12)[0] if len(raw_entries) >= cnt * 12 + 4 else 0
+        return tags, nxt
+
+    ifd0_off = struct.unpack_from(u32, hdr, 4)[0]
+    ifd0, _ = read_ifd(ifd0_off)
+    orient = int(ifd0.get(274) or 1) if isinstance(ifd0.get(274), int) else 1
+
+    best_loc = None
+    best_len = 0
+    queue = [ifd0_off]
+    visited = set()
+    while queue:
+        cur_off = queue.pop(0)
+        if not cur_off or cur_off in visited:
+            continue
+        visited.add(cur_off)
+        tags, nxt = read_ifd(cur_off)
+        j_off = tags.get(0x0201)
+        j_len = tags.get(0x0202)
+        if isinstance(j_off, int) and isinstance(j_len, int) and j_len > best_len and j_off + j_len <= fsize:
+            if read_bytes_at(j_off, 2) == b"\xff\xd8":
+                best_len = j_len
+                best_loc = (j_off, j_len)
+        subs = tags.get(0x014A)
+        if isinstance(subs, int):
+            queue.append(subs)
+        elif isinstance(subs, list):
+            queue.extend(x for x in subs if isinstance(x, int))
+        if nxt:
+            queue.append(nxt)
+
+    sub_ptr = ifd0.get(0x8769)
+    sub = read_ifd(sub_ptr)[0] if isinstance(sub_ptr, int) else {}
+
+    ex: dict = {}
+    if ifd0.get(271):
+        ex["make"] = str(ifd0[271]).strip()
+    if ifd0.get(272):
+        ex["model"] = str(ifd0[272]).strip()
+    dt = str(sub.get(36867) or sub.get(36868) or ifd0.get(36867) or ifd0.get(306) or "").strip()
+    if len(dt) >= 10:
+        ex["taken_at"] = dt[:10].replace(":", ".")
+        if len(dt) >= 16 and dt[10] in (" ", "T"):
+            ex["taken_time"] = dt[11:16]
+        ex["taken_full"] = dt[:19].replace(":", ".", 2).replace("T", " ")
+    if sub.get(42036):
+        ex["lens"] = str(sub[42036]).strip()
+    fl = sub.get(37386) or sub.get(41989)
+    if isinstance(fl, (int, float)) and fl > 0:
+        ex["focal_mm"] = round(float(fl), 1)
+        ex["focal"] = f"{int(round(fl))}mm" if abs(fl - round(fl)) < 0.15 else f"{fl:.1f}mm"
+    fn = sub.get(33437)
+    if isinstance(fn, (int, float)) and fn > 0:
+        ex["fnumber"] = f"f/{int(fn)}" if abs(fn - round(fn)) < 0.05 else f"f/{fn:.1f}"
+    et = sub.get(33434)
+    if isinstance(et, (int, float)) and et > 0:
+        ex["exposure"] = (f"{et:.1f}".rstrip("0").rstrip(".") + "s") if et >= 1 else f"1/{max(1, int(round(1.0 / et)))}s"
+    iso = sub.get(34855) or sub.get(34867)
+    if isinstance(iso, list) and iso:
+        iso = iso[0]
+    if isinstance(iso, int) and iso > 0:
+        ex["iso"] = f"ISO {iso}"
+    return ex, orient, best_loc
+
+
+def _read_raw_embedded_jpeg(fpath: Path) -> tuple[bytes | None, int]:
+    try:
+        _, orient, loc = _parse_raw_tiff_meta_and_preview_loc(fpath)
+        if loc:
+            off, length = loc
+            with fpath.open("rb") as f:
+                f.seek(off)
+                data = f.read(length)
+            if data[:2] == b"\xff\xd8":
+                return data, orient
+        # Fallback SOI/EOI scan inside first 8MB for non-TIFF RAWs (e.g. CR3/RAF)
+        with fpath.open("rb") as f:
+            head = f.read(8 * 1024 * 1024)
+        best = None
+        pos = 0
+        while pos < len(head):
+            s = head.find(b"\xff\xd8\xff", pos)
+            if s < 0:
+                break
+            e = head.find(b"\xff\xd9", s + 4096)
+            if e > s:
+                cand = head[s : e + 2]
+                if best is None or len(cand) > len(best):
+                    best = cand
+                pos = e + 2
+            else:
+                pos = s + 3
+        return best, orient
+    except Exception:
+        return None, 1
+
+
+def _extract_gallery_meta(fpath: Path) -> tuple[int, int, dict]:
+    w, h = 0, 0
+    ex: dict = {}
+    if fpath.suffix.lower() in RAW_IMAGE_EXTS:
+        try:
+            ex, orient, loc = _parse_raw_tiff_meta_and_preview_loc(fpath)
+            if loc:
+                from PIL import Image
+
+                off, length = loc
+                with fpath.open("rb") as f:
+                    f.seek(off)
+                    jpg_bytes = f.read(length)
+                with Image.open(io.BytesIO(jpg_bytes)) as im:
+                    w, h = im.size
+                    j_ex = im.getexif()
+                    j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+                    eff_ori = j_ori if j_ori != 1 else orient
+                    if eff_ori in (5, 6, 7, 8):
+                        w, h = h, w
+        except Exception:
+            pass
+        return w, h, ex
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(fpath) as im:
+            raw_exif = im.getexif()
+            orient = int(raw_exif.get(274, 1)) if raw_exif else 1
+            w, h = im.size
+            if orient in (5, 6, 7, 8):
+                w, h = h, w
+            if raw_exif:
+                make = str(raw_exif.get(271) or "").strip().strip("\x00")
+                model = str(raw_exif.get(272) or "").strip().strip("\x00")
+                if make:
+                    ex["make"] = make
+                if model:
+                    ex["model"] = model
+                sub = {}
+                try:
+                    sub = raw_exif.get_ifd(0x8769) or {}
+                except Exception:
+                    sub = {}
+                dt = str(
+                    sub.get(36867) or sub.get(36868) or raw_exif.get(36867) or raw_exif.get(306) or ""
+                ).strip().strip("\x00")
+                if dt:
+                    ex["taken_at"] = dt[:10].replace(":", ".")
+                    if len(dt) >= 16 and dt[10:11] in (" ", "T"):
+                        ex["taken_time"] = dt[11:16]
+                    ex["taken_full"] = dt[:19].replace(":", ".", 2).replace("T", " ")
+                lens = str(sub.get(42036) or "").strip().strip("\x00")
+                if lens:
+                    ex["lens"] = lens
+                fl = _rat_to_float(sub.get(37386))
+                fl35 = _rat_to_float(sub.get(41989))
+                use_fl = fl or fl35
+                if use_fl and use_fl > 0:
+                    ex["focal_mm"] = round(use_fl, 1)
+                    ex["focal"] = f"{int(round(use_fl))}mm" if abs(use_fl - round(use_fl)) < 0.15 else f"{use_fl:.1f}mm"
+                fn = _rat_to_float(sub.get(33437))
+                if fn and fn > 0:
+                    ex["fnumber"] = f"f/{int(fn)}" if abs(fn - round(fn)) < 0.05 else f"f/{fn:.1f}"
+                et = _rat_to_float(sub.get(33434))
+                if et and et > 0:
+                    if et >= 1.0:
+                        ex["exposure"] = f"{et:.1f}s".rstrip("0").rstrip(".") + "s" if "." in f"{et:.1f}" else f"{int(round(et))}s"
+                        if ex["exposure"].endswith("ss"):
+                            ex["exposure"] = ex["exposure"][:-1]
+                    else:
+                        denom = max(1, int(round(1.0 / et)))
+                        ex["exposure"] = f"1/{denom}s"
+                iso = sub.get(34855) or sub.get(34867)
+                if isinstance(iso, (list, tuple)) and iso:
+                    iso = iso[0]
+                if iso:
+                    try:
+                        iv = int(iso)
+                        if iv > 0:
+                            ex["iso"] = f"ISO {iv}"
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    return w, h, ex
+
+
+def _load_gallery_exif_cache() -> dict:
+    global _gallery_exif_mem
+    with _gallery_lock:
+        if _gallery_exif_mem is not None:
+            return _gallery_exif_mem
+        idx_file = GALLERY_CACHE_DIR / "exif_index.json"
+        try:
+            if idx_file.is_file():
+                d = json.loads(idx_file.read_text(encoding="utf-8"))
+                if isinstance(d, dict):
+                    _gallery_exif_mem = d
+                    return d
+        except Exception:
+            pass
+        _gallery_exif_mem = {}
+        return _gallery_exif_mem
+
+
+_thumb_ram_lock = threading.Lock()
+_thumb_ram_cache: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+_thumb_ram_bytes = 0
+_THUMB_RAM_MAX_BYTES = 24 * 1024 * 1024
+_THUMB_RAM_MAX_ITEMS = 600
+
+_static_html_lock = threading.Lock()
+_static_html_cache: dict[str, dict] = {}
+
+_gallery_scan_lock = threading.Lock()
+_gallery_scan_cache: dict | None = None
+_GALLERY_SCAN_TTL = 4.0
+
+
+def _invalidate_gallery_cache() -> None:
+    global _gallery_scan_cache
+    with _gallery_scan_lock:
+        _gallery_scan_cache = None
+
+
+def _thumb_ram_get(key: str) -> tuple[bytes, str] | None:
+    with _thumb_ram_lock:
+        val = _thumb_ram_cache.get(key)
+        if val is not None:
+            _thumb_ram_cache.move_to_end(key)
+        return val
+
+
+def _thumb_ram_put(key: str, data: bytes, ctype: str) -> None:
+    global _thumb_ram_bytes
+    sz = len(data)
+    if sz > 512 * 1024:
+        return
+    with _thumb_ram_lock:
+        old = _thumb_ram_cache.pop(key, None)
+        if old is not None:
+            _thumb_ram_bytes -= len(old[0])
+        _thumb_ram_cache[key] = (data, ctype)
+        _thumb_ram_bytes += sz
+        while len(_thumb_ram_cache) > _THUMB_RAM_MAX_ITEMS or _thumb_ram_bytes > _THUMB_RAM_MAX_BYTES:
+            _, evicted = _thumb_ram_cache.popitem(last=False)
+            _thumb_ram_bytes -= len(evicted[0])
+
+
+def _get_cached_static_html(fp: Path) -> tuple[str, bytes, bytes]:
+    st = fp.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    k = str(fp)
+    with _static_html_lock:
+        entry = _static_html_cache.get(k)
+        if entry and entry["sig"] == sig:
+            return entry["etag"], entry["raw"], entry["gz"]
+    raw = fp.read_bytes()
+    gz = gzip.compress(raw, compresslevel=6)
+    etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    with _static_html_lock:
+        _static_html_cache[k] = {"sig": sig, "etag": etag, "raw": raw, "gz": gz}
+    return etag, raw, gz
+
+
+def _save_gallery_exif_cache(cache: dict) -> None:
+    with _gallery_lock:
+        try:
+            GALLERY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp_idx = GALLERY_CACHE_DIR / "exif_index.json.tmp"
+            tmp_idx.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            os.replace(str(tmp_idx), str(GALLERY_CACHE_DIR / "exif_index.json"))
+        except Exception:
+            pass
+    _invalidate_gallery_cache()
+
+
+def _load_gallery_meta() -> dict:
+    global _gallery_meta_mem
+    with _gallery_lock:
+        if _gallery_meta_mem is not None:
+            return _gallery_meta_mem
+        mf = GALLERY_CACHE_DIR / "gallery_meta.json"
+        try:
+            if mf.is_file():
+                d = json.loads(mf.read_text(encoding="utf-8"))
+                if isinstance(d, dict):
+                    d.setdefault("cover_rel", "")
+                    if not isinstance(d.get("items"), dict):
+                        d["items"] = {}
+                    _gallery_meta_mem = d
+                    return d
+        except Exception:
+            pass
+        _gallery_meta_mem = {"cover_rel": "", "items": {}}
+        return _gallery_meta_mem
+
+
+def _save_gallery_meta(meta: dict) -> None:
+    with _gallery_lock:
+        try:
+            GALLERY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp_m = GALLERY_CACHE_DIR / "gallery_meta.json.tmp"
+            tmp_m.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            os.replace(str(tmp_m), str(GALLERY_CACHE_DIR / "gallery_meta.json"))
+        except Exception:
+            pass
+    _invalidate_gallery_cache()
+
+
+def _resolve_gallery_photo(raw_rel: str) -> tuple[Path, str]:
+    rel = norm_rel(raw_rel)
+    if not rel:
+        raise ValueError("Empty gallery photo path")
+    GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+    gal_root = GALLERY_DIR.resolve()
+    target = (gal_root / rel).resolve()
+    if os.path.commonpath([str(target), str(gal_root)]) != str(gal_root):
+        raise PermissionError("Path outside gallery directory")
+    return target, rel
+
+
+def _compute_gallery_vfp(fpath: Path, st=None) -> dict | None:
+    """Compute lightweight 128-bit dual dHash + 4x4 RGB layout from cached thumb (~1.5ms) or source."""
+    try:
+        from PIL import Image, ImageOps
+
+        if st is None:
+            st = fpath.stat()
+        src_p = fpath
+        for cand_w in (480, 640, 180):
+            key = hashlib.sha1(f"{fpath}:{st.st_mtime_ns}:{st.st_size}:{cand_w}".encode("utf-8")).hexdigest()
+            thumb_p = GALLERY_CACHE_DIR / f"{key}.webp"
+            if thumb_p.is_file():
+                src_p = thumb_p
+                break
+        with Image.open(src_p) as im:
+            if src_p == fpath:
+                try:
+                    if getattr(im, "format", "") == "JPEG":
+                        im.draft("RGB", (128, 128))
+                except Exception:
+                    pass
+                im = ImageOps.exif_transpose(im)
+            rgb_im = im.convert("RGB")
+            gray = rgb_im.convert("L")
+            # Horizontal dHash (9x8 -> 64 bits)
+            gh = list(gray.resize((9, 8), Image.Resampling.BILINEAR).getdata())
+            dh = 0
+            for r in range(8):
+                base = r * 9
+                for c in range(8):
+                    dh = (dh << 1) | (1 if gh[base + c] > gh[base + c + 1] else 0)
+            # Vertical dHash (8x9 -> 64 bits)
+            gv = list(gray.resize((8, 9), Image.Resampling.BILINEAR).getdata())
+            dv = 0
+            for r in range(8):
+                row0, row1 = r * 8, (r + 1) * 8
+                for c in range(8):
+                    dv = (dv << 1) | (1 if gv[row0 + c] > gv[row1 + c] else 0)
+            # 4x4 RGB color layout (48 ints)
+            small_rgb = list(rgb_im.resize((4, 4), Image.Resampling.BILINEAR).getdata())
+            flat_rgb = [int(ch) for px in small_rgb for ch in px[:3]]
+            return {"dh": f"{dh:016x}", "dv": f"{dv:016x}", "rgb": flat_rgb}
+    except Exception:
+        return None
+
+
+def _has_real_exif(ex: dict | None) -> bool:
+    if not isinstance(ex, dict):
+        return False
+    return bool(ex.get("model") or ex.get("focal") or ex.get("fnumber") or ex.get("exposure") or ex.get("iso"))
+
+
+def _clean_stem_token(name: str) -> str:
+    s = Path(name or "").stem.lower().strip()
+    s = re.sub(r"[\s_-]*(copy|副本|修图|ps|edit|final|\(\d+\))+$", "", s).strip()
+    return s
+
+
+def _vfp_similarity(v1: dict | None, v2: dict | None, name1: str = "", name2: str = "", w1: int = 0, h1: int = 0, w2: int = 0, h2: int = 0) -> int:
+    if not v1 or not v2:
+        return 0
+    try:
+        dh_dist = (int(v1["dh"], 16) ^ int(v2["dh"], 16)).bit_count()
+        dv_dist = (int(v1["dv"], 16) ^ int(v2["dv"], 16)).bit_count()
+        struct_sim = (128.0 - dh_dist - dv_dist) / 128.0
+        rgb1 = v1.get("rgb") or []
+        rgb2 = v2.get("rgb") or []
+        if len(rgb1) == 48 and len(rgb2) == 48:
+            color_sim = 1.0 - (sum(abs(a - b) for a, b in zip(rgb1, rgb2)) / (48.0 * 255.0))
+        else:
+            color_sim = struct_sim
+        score = struct_sim * 0.68 + color_sim * 0.32
+        if w1 > 0 and h1 > 0 and w2 > 0 and h2 > 0:
+            r1 = w1 / h1
+            r2 = w2 / h2
+            if (r1 > 1.1 and r2 < 0.9) or (r1 < 0.9 and r2 > 1.1):
+                score -= 0.12
+        s1 = _clean_stem_token(name1)
+        s2 = _clean_stem_token(name2)
+        if s1 and s2 and (s1 == s2 or (len(s1) >= 4 and len(s2) >= 4 and (s1 in s2 or s2 in s1))):
+            score += 0.16
+        return max(0, min(100, int(round(score * 100))))
+    except Exception:
+        return 0
+
+
+def _ensure_gallery_vfps(photos: list[dict], only_rels: set[str] | None = None) -> dict[str, dict]:
+    gal_root = GALLERY_DIR.resolve()
+    vfps: dict[str, dict] = {}
+    dirty = False
+    with _gallery_lock:
+        cache = _load_gallery_exif_cache()
+        for p in photos:
+            rel = p["rel"]
+            if only_rels is not None and rel not in only_rels:
+                continue
+            c = cache.get(rel)
+            if isinstance(c, dict) and isinstance(c.get("vfp"), dict) and c["vfp"].get("dh"):
+                vfps[rel] = c["vfp"]
+                continue
+            fp = gal_root / rel
+            if not fp.is_file():
+                continue
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            vfp = _compute_gallery_vfp(fp, st)
+            if vfp:
+                vfps[rel] = vfp
+                if isinstance(c, dict):
+                    c["vfp"] = vfp
+                    dirty = True
+        if dirty:
+            _save_gallery_exif_cache(cache)
+    return vfps
+
+
+def _find_similar_exif_matches(target_rel: str, limit: int = 6) -> list[dict]:
+    scan = _scan_gallery()
+    photos = scan.get("photos") or []
+    by_rel = {p["rel"]: p for p in photos}
+    tgt = by_rel.get(target_rel)
+    if not tgt:
+        return []
+    exif_photos = [p for p in photos if p["rel"] != target_rel and _has_real_exif(p.get("exif"))]
+    if not exif_photos:
+        return []
+    need_rels = {target_rel} | {p["rel"] for p in exif_photos}
+    vfps = _ensure_gallery_vfps(photos, need_rels)
+    tv = vfps.get(target_rel)
+    if not tv:
+        return []
+    scored = []
+    for p in exif_photos:
+        sc = _vfp_similarity(
+            tv, vfps.get(p["rel"]),
+            tgt["name"], p["name"],
+            tgt.get("width", 0), tgt.get("height", 0),
+            p.get("width", 0), p.get("height", 0),
+        )
+        tag = "🎯 几乎同图" if sc >= 86 else ("✨ 高度相似" if sc >= 74 else "📷 场景相近")
+        scored.append({
+            "rel": p["rel"],
+            "name": p["name"],
+            "album": p["album"],
+            "mtime": p["mtime"],
+            "size": p["size"],
+            "score": sc,
+            "tag": tag,
+            "exif": p.get("exif") or {},
+        })
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return scored[: max(1, min(int(limit or 6), 20))]
+
+
+def _build_gallery_thumb(fpath: Path, width: int) -> tuple[bytes, str]:
+    w_clamped = max(120, min(int(width or 480), 2048))
+    st = fpath.stat()
+    key = hashlib.sha1(f"{fpath}:{st.st_mtime_ns}:{st.st_size}:{w_clamped}".encode("utf-8")).hexdigest()
+    ram_hit = _thumb_ram_get(key)
+    if ram_hit is not None:
+        return ram_hit
+    GALLERY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = GALLERY_CACHE_DIR / f"{key}.webp"
+    if cached.is_file():
+        data = cached.read_bytes()
+        _thumb_ram_put(key, data, "image/webp")
+        return data, "image/webp"
+    try:
+        from PIL import Image, ImageOps
+
+        is_raw = fpath.suffix.lower() in RAW_IMAGE_EXTS
+        raw_ori = 1
+        if is_raw:
+            jpg_bytes, raw_ori = _read_raw_embedded_jpeg(fpath)
+            if not jpg_bytes:
+                raise RuntimeError("No embedded RAW preview")
+            im_ctx = Image.open(io.BytesIO(jpg_bytes))
+        else:
+            im_ctx = Image.open(fpath)
+
+        with im_ctx as im:
+            try:
+                if getattr(im, "format", "") == "JPEG":
+                    draft_dim = w_clamped if w_clamped <= 480 else w_clamped * 2
+                    im.draft("RGB", (draft_dim, draft_dim))
+            except Exception:
+                pass
+            j_ex = im.getexif()
+            j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+            if j_ori != 1:
+                im = ImageOps.exif_transpose(im)
+            elif is_raw and raw_ori != 1:
+                im = _apply_pil_orientation(im, raw_ori)
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            if im.width > w_clamped or im.height > w_clamped:
+                resample = Image.Resampling.BICUBIC if w_clamped <= 480 else Image.Resampling.LANCZOS
+                im.thumbnail((w_clamped, w_clamped), resample)
+            buf = io.BytesIO()
+            q = 74 if w_clamped <= 240 else (78 if w_clamped <= 520 else 83)
+            im.save(buf, format="WEBP", quality=q, method=1)
+            out = buf.getvalue()
+            try:
+                cached.write_bytes(out)
+            except OSError:
+                pass
+            _thumb_ram_put(key, out, "image/webp")
+            return out, "image/webp"
+    except Exception:
+        ctype = mimetypes.guess_type(str(fpath))[0] or "image/jpeg"
+        return fpath.read_bytes(), ctype
+
+
+def _prewarm_gallery_files(paths: list[Path]) -> None:
+    """Bounded single-worker background prewarm so concurrent uploads never choke 2-core CPU."""
+    global _prewarm_running
+    valid = [fp for fp in paths if fp.suffix.lower() in GALLERY_IMAGE_EXTS]
+    if not valid:
+        return
+
+    def _worker():
+        global _prewarm_running
+        gal_root = GALLERY_DIR.resolve()
+        while True:
+            with _prewarm_lock:
+                if not _prewarm_queue:
+                    _prewarm_running = False
+                    return
+                fp = _prewarm_queue.pop(0)
+            try:
+                if not fp.is_file():
+                    continue
+                _build_gallery_thumb(fp, 480)
+                _build_gallery_thumb(fp, 180)
+                st = fp.stat()
+                rel = fp.resolve().relative_to(gal_root).as_posix()
+                w, h, ex = _extract_gallery_meta(fp)
+                with _gallery_lock:
+                    cache = _load_gallery_exif_cache()
+                    cache[rel] = {"v": 3, "mtime": st.st_mtime_ns, "size": st.st_size, "w": w, "h": h, "exif": ex}
+                    _save_gallery_exif_cache(cache)
+            except Exception:
+                pass
+
+    with _prewarm_lock:
+        _prewarm_queue.extend(valid)
+        if not _prewarm_running:
+            _prewarm_running = True
+            threading.Thread(target=_worker, daemon=True).start()
+
+
+def _prewarm_missing_gallery_thumbs_async() -> None:
+    """Gentle one-time startup prewarm for 480px/180px cached thumbs so first mobile load is 100% cache hit."""
+    def _runner():
+        time.sleep(2.0)
+        try:
+            if not GALLERY_DIR.is_dir():
+                return
+            gal_root = GALLERY_DIR.resolve()
+            for cur_dir, dirnames, filenames in os.walk(gal_root):
+                dirnames[:] = [d for d in sorted(dirnames) if not d.startswith(".")]
+                cur_p = Path(cur_dir)
+                for fname in filenames:
+                    if fname.startswith("."):
+                        continue
+                    fp = cur_p / fname
+                    if fp.suffix.lower() not in GALLERY_IMAGE_EXTS:
+                        continue
+                    try:
+                        st = fp.stat()
+                        for w_t in (480, 180):
+                            key = hashlib.sha1(f"{fp}:{st.st_mtime_ns}:{st.st_size}:{w_t}".encode("utf-8")).hexdigest()
+                            if not (GALLERY_CACHE_DIR / f"{key}.webp").is_file():
+                                _build_gallery_thumb(fp, w_t)
+                                time.sleep(0.02)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_runner, daemon=True).start()
+
+
+def _scan_gallery() -> dict:
+    GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+    gal_root = GALLERY_DIR.resolve()
+    cache = _load_gallery_exif_cache()
+    meta = _load_gallery_meta()
+    meta_items = meta.get("items") or {}
+    dirty = False
+    photos = []
+    albums_set = set()
+    for cur_dir, dirnames, filenames in os.walk(gal_root):
+        dirnames[:] = [d for d in sorted(dirnames) if not d.startswith(".")]
+        cur_p = Path(cur_dir)
+        rel_dir = cur_p.relative_to(gal_root).as_posix()
+        album = "默认画廊" if rel_dir == "." else rel_dir.split("/")[0]
+        for fname in filenames:
+            if fname.startswith("."):
+                continue
+            ext = Path(fname).suffix.lower()
+            if ext not in GALLERY_IMAGE_EXTS:
+                continue
+            fp = cur_p / fname
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            rel = fp.relative_to(gal_root).as_posix()
+            albums_set.add(album)
+            c = cache.get(rel)
+            if not (isinstance(c, dict) and c.get("v") == 3 and c.get("mtime") == st.st_mtime_ns and c.get("size") == st.st_size):
+                w, h, ex = _extract_gallery_meta(fp)
+                c = {"v": 3, "mtime": st.st_mtime_ns, "size": st.st_size, "w": w, "h": h, "exif": ex}
+                cache[rel] = c
+                dirty = True
+            ex = dict(c.get("exif") or {})
+            um = meta_items.get(rel) if isinstance(meta_items.get(rel), dict) else {}
+            cex = um.get("custom_exif") if isinstance(um.get("custom_exif"), dict) else {}
+            for ck, cv in cex.items():
+                if cv:
+                    ex[ck] = cv
+            if cex.get("focal"):
+                fm = re.search(r"([\d.]+)", str(cex["focal"]))
+                if fm:
+                    try:
+                        ex["focal_mm"] = round(float(fm.group(1)), 1)
+                    except ValueError:
+                        pass
+            if cex.get("taken_at") and not cex.get("taken_full"):
+                ex["taken_full"] = f"{cex['taken_at']} {cex.get('taken_time') or '00:00'}:00"
+            sort_key = (ex.get("taken_full") or ex.get("taken_at") or "", int(st.st_mtime))
+            photos.append({
+                "rel": rel,
+                "name": fname,
+                "title": Path(fname).stem,
+                "ext": ext,
+                "is_raw": ext in RAW_IMAGE_EXTS,
+                "album": album,
+                "size": int(st.st_size),
+                "mtime": int(st.st_mtime),
+                "width": int(c.get("w") or 0),
+                "height": int(c.get("h") or 0),
+                "starred": bool(um.get("starred")),
+                "caption": str(um.get("caption") or ""),
+                "location": str(um.get("location") or ""),
+                "custom_exif": cex,
+                "exif": ex,
+                "_sort": sort_key,
+            })
+    if dirty:
+        _save_gallery_exif_cache(cache)
+    photos.sort(key=lambda x: x["_sort"], reverse=True)
+    for p in photos:
+        p.pop("_sort", None)
+    albums = sorted(albums_set, key=lambda a: (a == "默认画廊", a))
+    cfg = load_cfg()
+    return {
+        "ok": True,
+        "site_name": str(cfg.get("site_name") or "PC Mobile Drive"),
+        "cover_rel": str(meta.get("cover_rel") or ""),
+        "albums": albums,
+        "photos": photos,
+    }
+
+
+def _scan_gallery_cached() -> dict:
+    """Return cached gallery scan + pre-encoded raw/gzip bytes + ETag (4s TTL, instantly invalidated on mutations)."""
+    global _gallery_scan_cache
+    now = time.monotonic()
+    with _gallery_scan_lock:
+        entry = _gallery_scan_cache
+        if entry is not None and (now - entry["ts"]) < _GALLERY_SCAN_TTL:
+            return entry
+    data = _scan_gallery()
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    gz = gzip.compress(raw, compresslevel=5)
+    etag = f'W/"{hashlib.sha1(raw).hexdigest()[:16]}"'
+    entry = {"ts": time.monotonic(), "data": data, "raw": raw, "gz": gz, "etag": etag}
+    with _gallery_scan_lock:
+        _gallery_scan_cache = entry
+    return entry
 
 
 def _parse_xlsx_path(fpath: Path, max_sheets: int = 12, max_rows: int = 300, max_cols: int = 40) -> list[dict]:
@@ -183,7 +990,7 @@ def _parse_xlsx_path(fpath: Path, max_sheets: int = 12, max_rows: int = 300, max
             })
     return sheets_out
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".ico", ".avif"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".ico", ".avif"} | RAW_IMAGE_EXTS
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
 AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac"}
 OFFICE_EXTS = {".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"}
@@ -445,11 +1252,16 @@ def resolve_path(raw: str) -> tuple[Path, str]:
     return target, rel
 
 
-def _unique_dest(parent: Path, raw_name: str) -> Path:
+def _safe_filename(raw_name: str) -> str:
     orig = Path(raw_name or "upload.bin").name
     safe = "".join("_" if c in '\\/:*?"<>|' else c for c in orig).strip()
     if not safe or safe in (".", ".."):
         safe = "upload.bin"
+    return safe
+
+
+def _unique_dest(parent: Path, raw_name: str) -> Path:
+    safe = _safe_filename(raw_name)
     stem, suf = Path(safe).stem, Path(safe).suffix
     dest = parent / safe
     c = 1
@@ -457,6 +1269,67 @@ def _unique_dest(parent: Path, raw_name: str) -> Path:
         dest = parent / f"{stem} ({c}){suf}"
         c += 1
     return dest
+
+
+def _prepare_gallery_dest(dest_dir: Path, raw_name: str, overwrite: bool, replace_rel: str = "") -> tuple[Path, bool, list[str]]:
+    """Return (dest_path, was_overwritten, stale_rels_to_purge) for gallery uploads."""
+    safe = _safe_filename(raw_name)
+    if not overwrite:
+        return _unique_dest(dest_dir, safe), False, []
+    gal_root = GALLERY_DIR.resolve()
+    dest_dir_res = dest_dir.resolve()
+    stale_rels: list[str] = []
+    overwritten = False
+
+    # If caller specified an exact existing photo rel in the same album directory, remove it cleanly
+    if replace_rel:
+        try:
+            old_p, old_rel = _resolve_gallery_photo(replace_rel)
+            if old_p.is_file() and old_p.parent.resolve() == dest_dir_res:
+                stale_rels.append(old_rel)
+                overwritten = True
+                if old_p.name != safe:
+                    old_p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # Also remove any case-insensitive collision inside dest_dir (Linux is case-sensitive)
+    low = safe.lower()
+    try:
+        for existing in dest_dir.iterdir():
+            if existing.is_file() and existing.name.lower() == low:
+                try:
+                    stale_rels.append(existing.resolve().relative_to(gal_root).as_posix())
+                except Exception:
+                    pass
+                overwritten = True
+                if existing.name != safe:
+                    existing.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    dest = dest_dir / safe
+    if dest.exists() and dest.is_file():
+        overwritten = True
+        try:
+            stale_rels.append(dest.resolve().relative_to(gal_root).as_posix())
+        except Exception:
+            pass
+    return dest, overwritten, stale_rels
+
+
+def _purge_gallery_exif_rels(rels: list[str]) -> None:
+    if not rels:
+        return
+    with _gallery_lock:
+        cache = _load_gallery_exif_cache()
+        dirty = False
+        for r in rels:
+            if r in cache:
+                cache.pop(r, None)
+                dirty = True
+        if dirty:
+            _save_gallery_exif_cache(cache)
 
 
 def build_breadcrumbs(rel: str) -> list[dict]:
@@ -689,7 +1562,7 @@ def _ws_call_local_llbot(ws_token: str, payload: dict, timeout: float = 120.0) -
     raise TimeoutError("等待 QQ 上传文件超时")
 
 
-def _parse_multipart_stream(rfile, content_length: int, boundary: bytes):
+def _parse_multipart_stream(rfile, content_length: int, boundary: bytes, tmp_dir: Path | None = None):
     """Streaming multipart/form-data parser using bounded memory (~256KB buffer).
     Yields (field_name, filename_or_None, temp_or_bytes).
     For file parts, writes directly to a temp file path and yields (name, filename, tmp_path).
@@ -749,7 +1622,8 @@ def _parse_multipart_stream(rfile, content_length: int, boundary: bytes):
 
         keep_tail = len(end_marker) + 2
         if fname is not None:
-            fd, tmp_path_s = tempfile.mkstemp(prefix="cfs_up_")
+            mk_dir = str(tmp_dir) if tmp_dir is not None else None
+            fd, tmp_path_s = tempfile.mkstemp(prefix=".cfs_up_", dir=mk_dir)
             tmp_path = Path(tmp_path_s)
             try:
                 with os.fdopen(fd, "wb") as out:
@@ -860,6 +1734,7 @@ def _cloud_info_obj() -> dict:
 
 class CloudFSHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):
         pass
@@ -903,15 +1778,61 @@ class CloudFSHandler(BaseHTTPRequestHandler):
         return False
 
     def _send_bytes(self, code: int, body: bytes, content_type: str, extra_headers: dict | None = None) -> None:
+        use_gzip = False
+        ct_low = (content_type or "").lower()
+        if (
+            len(body) >= 1024
+            and (ct_low.startswith("text/") or "json" in ct_low)
+            and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        ):
+            body = gzip.compress(body, compresslevel=5)
+            use_gzip = True
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Referrer-Policy", "same-origin")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _send_precompressed(
+        self,
+        raw: bytes,
+        gz: bytes,
+        content_type: str,
+        etag: str,
+        cache_control: str = "no-cache",
+    ) -> None:
+        inm = (self.headers.get("If-None-Match") or "").strip()
+        if etag and inm == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        use_gzip = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        body = gz if use_gzip else raw
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         if body:
             self.wfile.write(body)
@@ -940,20 +1861,17 @@ class CloudFSHandler(BaseHTTPRequestHandler):
             if not idx.is_file():
                 self._send_json(503, {"detail": "待机界面文件尚未同步"})
                 return
-            st = idx.stat()
-            etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
-            if (self.headers.get("If-None-Match") or "").strip() == etag:
-                self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-cache")
-                self.end_headers()
+            etag, raw, gz = _get_cached_static_html(idx)
+            self._send_precompressed(raw, gz, "text/html; charset=utf-8", etag, "no-cache")
+            return
+
+        if path_only in ("/gallery", "/gallery/"):
+            gal = WEB_DIR / "gallery.html"
+            if not gal.is_file():
+                self._send_json(404, {"detail": "暗房画廊页面尚未同步"})
                 return
-            self._send_bytes(
-                200,
-                idx.read_bytes(),
-                "text/html; charset=utf-8",
-                {"ETag": etag, "Cache-Control": "no-cache"},
-            )
+            etag, raw, gz = _get_cached_static_html(gal)
+            self._send_precompressed(raw, gz, "text/html; charset=utf-8", etag, "no-cache")
             return
 
         if path_only in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico"):
@@ -1158,12 +2076,54 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 if ext not in IMAGE_EXTS:
                     self._send_json(400, {"detail": "不支持生成缩略图"})
                     return
-                if target.stat().st_size > 20 * 1024 * 1024:
-                    self._send_json(413, {"detail": "图片过大"})
+                w = int(qget("w", "640") or "640")
+                cc = "private, max-age=604800, immutable" if qget("v") else "private, max-age=86400"
+                if ext != ".svg" and (ext in RAW_IMAGE_EXTS or target.stat().st_size > 60 * 1024):
+                    data, ctype = _build_gallery_thumb(target, w)
+                    self._send_bytes(200, data, ctype, {"Cache-Control": cc})
                     return
                 ctype = mimetypes.guess_type(str(target))[0] or "image/jpeg"
-                hdrs = {"Cache-Control": "private, max-age=86400"}
+                hdrs = {"Cache-Control": cc}
                 is_danger, _ = _is_dangerous_inline(target.name, ctype)
+                if is_danger:
+                    hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+                self._send_bytes(200, target.read_bytes(), ctype, hdrs)
+                return
+
+            if path_only == "/api/gallery/list":
+                entry = _scan_gallery_cached()
+                self._send_precompressed(entry["raw"], entry["gz"], "application/json; charset=utf-8", entry["etag"], "no-cache")
+                return
+
+            if path_only == "/api/gallery/similar":
+                _, rel = _resolve_gallery_photo(qget("path"))
+                lim = int(qget("limit", "6") or "6")
+                matches = _find_similar_exif_matches(rel, lim)
+                self._send_json(200, {"ok": True, "path": rel, "matches": matches})
+                return
+
+            if path_only == "/api/gallery/thumb":
+                target, _ = _resolve_gallery_photo(qget("path"))
+                if not target.is_file():
+                    self._send_json(404, {"detail": "照片不存在"})
+                    return
+                w = int(qget("w", "640") or "640")
+                data, ctype = _build_gallery_thumb(target, w)
+                self._send_bytes(200, data, ctype, {"Cache-Control": "private, max-age=604800, immutable"})
+                return
+
+            if path_only == "/api/gallery/raw":
+                target, _ = _resolve_gallery_photo(qget("path"))
+                if not target.is_file():
+                    self._send_json(404, {"detail": "照片不存在"})
+                    return
+                ctype = mimetypes.guess_type(str(target))[0] or "image/jpeg"
+                download = qget("download", "1") == "1"
+                is_danger, force_attach = _is_dangerous_inline(target.name, ctype)
+                hdrs = {
+                    "Content-Disposition": _content_disposition(target.name, download or force_attach),
+                    "Cache-Control": "private, max-age=3600",
+                }
                 if is_danger:
                     hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
                 self._send_bytes(200, target.read_bytes(), ctype, hdrs)
@@ -1446,6 +2406,309 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"detail": "当前笔记本未开机，请在电脑开机后管理登录设备"})
                 return
 
+            if path_only == "/api/gallery/upload":
+                ctype = self.headers.get("Content-Type") or ""
+                clen = int(self.headers.get("Content-Length") or "0")
+                if not ctype.lower().startswith("multipart/form-data"):
+                    self._send_json(400, {"detail": "请使用 multipart/form-data 上传照片"})
+                    return
+                m = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', ctype)
+                if not m:
+                    self._send_json(400, {"detail": "无效的上传请求"})
+                    return
+                boundary = (m.group(1) or m.group(2)).encode("latin1")
+                album = ""
+                overwrite_flag = False
+                replace_rel = ""
+                GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+                tmp_files: list[tuple[str, Path]] = []
+                try:
+                    for field_name, fname, val in _parse_multipart_stream(self.rfile, clen, boundary, tmp_dir=GALLERY_DIR):
+                        if fname is None:
+                            if field_name == "album":
+                                album = val.strip()
+                            elif field_name == "overwrite":
+                                overwrite_flag = val.strip().lower() in ("1", "true", "yes")
+                            elif field_name == "replace_rel":
+                                replace_rel = val.strip()
+                        else:
+                            tmp_files.append((fname, val))
+                    clean_album = "".join("_" if c in '\\/:*?"<>|' else c for c in album).strip().strip(".")
+                    dest_dir = (GALLERY_DIR / clean_album) if clean_album else GALLERY_DIR
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    saved = []
+                    overwritten_names = []
+                    saved_paths = []
+                    stale_rels: list[str] = []
+                    gal_root = GALLERY_DIR.resolve()
+                    with _gallery_lock:
+                        for idx_f, (fname, tp) in enumerate(tmp_files):
+                            ext = Path(fname).suffix.lower()
+                            if ext not in GALLERY_IMAGE_EXTS:
+                                continue
+                            cur_replace = replace_rel if (overwrite_flag and len(tmp_files) == 1) else ""
+                            dest, was_ov, stales = _prepare_gallery_dest(dest_dir, fname, overwrite_flag, cur_replace)
+                            os.replace(str(tp), str(dest))
+                            try:
+                                os.utime(dest, None)
+                            except OSError:
+                                pass
+                            saved.append(dest.name)
+                            if was_ov:
+                                overwritten_names.append(dest.name)
+                            saved_paths.append(dest)
+                            stale_rels.extend(stales)
+                            try:
+                                stale_rels.append(dest.resolve().relative_to(gal_root).as_posix())
+                            except Exception:
+                                pass
+                finally:
+                    for _, tp in tmp_files:
+                        if tp.exists():
+                            tp.unlink(missing_ok=True)
+                if stale_rels:
+                    _purge_gallery_exif_rels(stale_rels)
+                _invalidate_gallery_cache()
+                if saved_paths:
+                    _prewarm_gallery_files(saved_paths)
+                self._send_json(200, {
+                    "ok": True,
+                    "count": len(saved),
+                    "saved": saved,
+                    "overwritten": len(overwritten_names),
+                    "overwritten_names": overwritten_names,
+                    "album": clean_album or "默认画廊",
+                })
+                return
+
+            if path_only == "/api/gallery/delete":
+                data = self._read_json_body()
+                raw_list = data.get("paths")
+                if not isinstance(raw_list, list):
+                    p1 = (data.get("path") or "").strip()
+                    raw_list = [p1] if p1 else []
+                if not raw_list:
+                    self._send_json(400, {"detail": "未选择要删除的照片"})
+                    return
+                deleted = 0
+                gal_root = GALLERY_DIR.resolve()
+                with _gallery_lock:
+                    cache = _load_gallery_exif_cache()
+                    meta = _load_gallery_meta()
+                    meta_items = meta.setdefault("items", {})
+                    cache_dirty = False
+                    meta_dirty = False
+                    for rp in raw_list[:200]:
+                        try:
+                            target, rel = _resolve_gallery_photo(str(rp))
+                        except Exception:
+                            continue
+                        if target.is_file():
+                            parent = target.parent
+                            target.unlink()
+                            deleted += 1
+                            if rel in cache:
+                                cache.pop(rel, None)
+                                cache_dirty = True
+                            if rel in meta_items:
+                                meta_items.pop(rel, None)
+                                meta_dirty = True
+                            if meta.get("cover_rel") == rel:
+                                meta["cover_rel"] = ""
+                                meta_dirty = True
+                            # Remove empty album subfolder (never remove GALLERY_DIR itself)
+                            if parent != gal_root:
+                                try:
+                                    if not any(parent.iterdir()):
+                                        parent.rmdir()
+                                except OSError:
+                                    pass
+                    if cache_dirty:
+                        _save_gallery_exif_cache(cache)
+                    if meta_dirty:
+                        _save_gallery_meta(meta)
+                _invalidate_gallery_cache()
+                self._send_json(200, {"ok": True, "deleted": deleted})
+                return
+
+            if path_only == "/api/gallery/move":
+                data = self._read_json_body()
+                raw_list = data.get("paths") or []
+                if not isinstance(raw_list, list) or not raw_list:
+                    self._send_json(400, {"detail": "未选择要移动的照片"})
+                    return
+                raw_album = str(data.get("album") or "").strip()
+                if raw_album in ("默认画廊", "未分类"):
+                    raw_album = ""
+                clean_album = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_album).strip().strip(".")
+                GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+                gal_root = GALLERY_DIR.resolve()
+                dest_dir = (gal_root / clean_album) if clean_album else gal_root
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                moved = 0
+                with _gallery_lock:
+                    cache = _load_gallery_exif_cache()
+                    meta = _load_gallery_meta()
+                    meta_items = meta.setdefault("items", {})
+                    cache_dirty = False
+                    meta_dirty = False
+                    for rp in raw_list[:200]:
+                        try:
+                            target, old_rel = _resolve_gallery_photo(str(rp))
+                        except Exception:
+                            continue
+                        if not target.is_file() or target.parent.resolve() == dest_dir.resolve():
+                            continue
+                        old_parent = target.parent
+                        dest = _unique_dest(dest_dir, target.name)
+                        shutil.move(str(target), str(dest))
+                        moved += 1
+                        new_rel = dest.relative_to(gal_root).as_posix()
+                        if old_rel in cache:
+                            cache[new_rel] = cache.pop(old_rel)
+                            cache_dirty = True
+                        if old_rel in meta_items:
+                            meta_items[new_rel] = meta_items.pop(old_rel)
+                            meta_dirty = True
+                        if meta.get("cover_rel") == old_rel:
+                            meta["cover_rel"] = new_rel
+                            meta_dirty = True
+                        if old_parent != gal_root:
+                            try:
+                                if not any(old_parent.iterdir()):
+                                    old_parent.rmdir()
+                            except OSError:
+                                pass
+                    if cache_dirty:
+                        _save_gallery_exif_cache(cache)
+                    if meta_dirty:
+                        _save_gallery_meta(meta)
+                _invalidate_gallery_cache()
+                self._send_json(200, {"ok": True, "moved": moved, "album": clean_album or "默认画廊"})
+                return
+
+            if path_only == "/api/gallery/meta":
+                data = self._read_json_body()
+                with _gallery_lock:
+                    meta = _load_gallery_meta()
+                    meta_items = meta.setdefault("items", {})
+                    if "cover_rel" in data:
+                        raw_cov = str(data.get("cover_rel") or "").strip()
+                        if not raw_cov:
+                            meta["cover_rel"] = ""
+                        else:
+                            t_cov, rel_cov = _resolve_gallery_photo(raw_cov)
+                            if not t_cov.is_file():
+                                self._send_json(404, {"detail": "封面照片不存在"})
+                                return
+                            meta["cover_rel"] = rel_cov
+                    raw_path = str(data.get("path") or "").strip()
+                    item_out = None
+                    if raw_path:
+                        target, rel = _resolve_gallery_photo(raw_path)
+                        if not target.is_file():
+                            self._send_json(404, {"detail": "照片不存在"})
+                            return
+                        cur = dict(meta_items.get(rel) or {})
+                        if "starred" in data:
+                            cur["starred"] = bool(data.get("starred"))
+                        if "caption" in data:
+                            cur["caption"] = str(data.get("caption") or "").strip()[:120]
+                        if "location" in data:
+                            cur["location"] = str(data.get("location") or "").strip()[:60]
+                        if isinstance(data.get("custom_exif"), dict):
+                            allowed = ("make", "model", "lens", "focal", "fnumber", "exposure", "iso", "taken_at", "taken_time")
+                            cleaned = {}
+                            for k in allowed:
+                                v = str(data["custom_exif"].get(k) or "").strip()[:80]
+                                if v:
+                                    cleaned[k] = v
+                            if cleaned:
+                                cur["custom_exif"] = cleaned
+                            else:
+                                cur.pop("custom_exif", None)
+                        if cur.get("starred") or cur.get("caption") or cur.get("location") or cur.get("custom_exif"):
+                            meta_items[rel] = cur
+                        else:
+                            meta_items.pop(rel, None)
+                        item_out = cur
+                    _save_gallery_meta(meta)
+                self._send_json(200, {"ok": True, "cover_rel": meta.get("cover_rel") or "", "item": item_out})
+                return
+
+            if path_only == "/api/gallery/auto-match-exif":
+                data = self._read_json_body()
+                pairs = data.get("pairs")
+                scan = _scan_gallery()
+                photos = scan.get("photos") or []
+                by_rel = {p["rel"]: p for p in photos}
+                allowed = ("make", "model", "lens", "focal", "fnumber", "exposure", "iso", "taken_at", "taken_time")
+                if isinstance(pairs, list):
+                    applied = 0
+                    with _gallery_lock:
+                        meta = _load_gallery_meta()
+                        meta_items = meta.setdefault("items", {})
+                        for pair in pairs[:200]:
+                            if not isinstance(pair, dict):
+                                continue
+                            try:
+                                _, t_rel = _resolve_gallery_photo(str(pair.get("target") or ""))
+                                _, s_rel = _resolve_gallery_photo(str(pair.get("source") or ""))
+                            except Exception:
+                                continue
+                            src_p = by_rel.get(s_rel)
+                            if t_rel not in by_rel or not src_p:
+                                continue
+                            src_ex = src_p.get("exif") or {}
+                            copied = {k: str(src_ex[k]).strip()[:80] for k in allowed if src_ex.get(k)}
+                            if not copied:
+                                continue
+                            cur = dict(meta_items.get(t_rel) or {})
+                            cur["custom_exif"] = copied
+                            meta_items[t_rel] = cur
+                            applied += 1
+                        if applied:
+                            _save_gallery_meta(meta)
+                    self._send_json(200, {"ok": True, "applied": applied})
+                    return
+
+                # Dry-run preview: find best EXIF source for every photo lacking EXIF
+                min_score = max(50, min(98, int(data.get("min_score") or 74)))
+                missing = [p for p in photos if not _has_real_exif(p.get("exif"))]
+                sources = [p for p in photos if _has_real_exif(p.get("exif"))]
+                if not missing or not sources:
+                    self._send_json(200, {"ok": True, "missing_count": len(missing), "candidates": []})
+                    return
+                need_rels = {p["rel"] for p in missing} | {p["rel"] for p in sources}
+                vfps = _ensure_gallery_vfps(photos, need_rels)
+                candidates = []
+                for tp in missing:
+                    tv = vfps.get(tp["rel"])
+                    if not tv:
+                        continue
+                    best_sc = -1
+                    best_src = None
+                    for sp in sources:
+                        sc = _vfp_similarity(
+                            tv, vfps.get(sp["rel"]),
+                            tp["name"], sp["name"],
+                            tp.get("width", 0), tp.get("height", 0),
+                            sp.get("width", 0), sp.get("height", 0),
+                        )
+                        if sc > best_sc:
+                            best_sc = sc
+                            best_src = sp
+                    if best_src and best_sc >= min_score:
+                        candidates.append({
+                            "target": {"rel": tp["rel"], "name": tp["name"], "album": tp["album"], "mtime": tp["mtime"], "size": tp["size"]},
+                            "source": {"rel": best_src["rel"], "name": best_src["name"], "album": best_src["album"], "mtime": best_src["mtime"], "size": best_src["size"], "exif": best_src.get("exif") or {}},
+                            "score": best_sc,
+                            "tag": "🎯 几乎同图" if best_sc >= 86 else "✨ 高度相似",
+                        })
+                candidates.sort(key=lambda x: x["score"], reverse=True)
+                self._send_json(200, {"ok": True, "missing_count": len(missing), "candidates": candidates})
+                return
+
             if path_only == "/api/cache/clear":
                 _cleanup_expired_zips()
                 self._send_json(200, {"ok": True, "removed_files": 0, "freed_bytes": 0})
@@ -1530,19 +2793,57 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 # Raw stream upload (from laptop server.py)
                 parent, prel = resolve_path(qget("target_dir"))
                 parent.mkdir(parents=True, exist_ok=True)
-                dest = _unique_dest(parent, urllib.parse.unquote(qget("filename", "upload.bin")))
+                fname_raw = urllib.parse.unquote(qget("filename", "upload.bin"))
+                overwrite_flag = qget("overwrite", "0").strip().lower() in ("1", "true", "yes")
+                replace_rel = urllib.parse.unquote(qget("replace_rel", "")).strip()
+                is_gal_dir = prel == "摄影画廊" or prel.startswith("摄影画廊/")
                 rem = clen
                 total = 0
-                with dest.open("wb") as out:
-                    while rem > 0:
-                        chunk = self.rfile.read(min(262144, rem))
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        total += len(chunk)
-                        rem -= len(chunk)
+                fd, tmp_s = tempfile.mkstemp(prefix=".up_", dir=str(parent))
+                tmp_p = Path(tmp_s)
+                was_ov = False
+                stale_rels: list[str] = []
+                try:
+                    with os.fdopen(fd, "wb") as out:
+                        while rem > 0:
+                            chunk = self.rfile.read(min(262144, rem))
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            total += len(chunk)
+                            rem -= len(chunk)
+                    with _gallery_lock:
+                        if is_gal_dir and overwrite_flag:
+                            dest, was_ov, stale_rels = _prepare_gallery_dest(parent, fname_raw, True, replace_rel)
+                        elif overwrite_flag:
+                            dest = parent / _safe_filename(fname_raw)
+                            was_ov = dest.is_file()
+                        else:
+                            dest = _unique_dest(parent, fname_raw)
+                        os.replace(str(tmp_p), str(dest))
+                    try:
+                        os.utime(dest, None)
+                    except OSError:
+                        pass
+                except Exception:
+                    tmp_p.unlink(missing_ok=True)
+                    raise
                 frel = f"{prel}/{dest.name}" if prel else dest.name
-                self._send_json(200, {"ok": True, "name": dest.name, "path": cloud_uri(frel), "size": total})
+                if is_gal_dir:
+                    try:
+                        stale_rels.append(dest.resolve().relative_to(GALLERY_DIR.resolve()).as_posix())
+                    except Exception:
+                        pass
+                    if stale_rels:
+                        _purge_gallery_exif_rels(stale_rels)
+                    _prewarm_gallery_files([dest])
+                self._send_json(200, {
+                    "ok": True,
+                    "name": dest.name,
+                    "path": cloud_uri(frel),
+                    "size": total,
+                    "overwritten": 1 if was_ov else 0,
+                })
                 return
 
             if path_only == "/api/send-to-qq":
@@ -1826,6 +3127,8 @@ class CloudFSHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     ROOT.mkdir(parents=True, exist_ok=True)
     WEB_DIR.mkdir(parents=True, exist_ok=True)
+    _prewarm_missing_gallery_thumbs_async()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), CloudFSHandler)
+    srv.daemon_threads = True
     print(f"[cloud_fs_standby] listening on 0.0.0.0:{PORT}, root={ROOT}, web={WEB_DIR}", flush=True)
     srv.serve_forever()

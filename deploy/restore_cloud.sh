@@ -10,9 +10,9 @@ fi
 echo "[1/5] 解压备份到根目录 (/opt/qqbot, systemd, nginx)..."
 tar -xzpf "$BACKUP_TAR" -C /
 
-echo "[2/5] 检查并安装基础依赖 (nginx-light)..."
-if ! command -v nginx >/dev/null 2>&1; then
-  apt-get update -qq && apt-get install -y nginx-light
+echo "[2/5] 检查并安装基础依赖 (nginx-light, python3-pil)..."
+if ! command -v nginx >/dev/null 2>&1 || ! python3 -c "import PIL" 2>/dev/null; then
+  apt-get update -qq && apt-get install -y nginx-light python3-pil
 fi
 
 echo "[3/5] 恢复 cloud-fs 服务与 nginx 反向代理..."

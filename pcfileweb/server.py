@@ -11,6 +11,7 @@ import secrets
 import shutil
 import socket
 import string
+import struct
 import subprocess
 import sys
 import tarfile
@@ -44,6 +45,7 @@ CONFIG_PATH = BASE_DIR / "config.json"
 ACTIVITY_LOG_PATH = BASE_DIR / "activity.json"
 SESSIONS_PATH = BASE_DIR / "sessions.json"
 INDEX_HTML_PATH = BASE_DIR / "index.html"
+GALLERY_HTML_PATH = BASE_DIR / "gallery.html"
 THUMB_CACHE_DIR = BASE_DIR / ".thumb_cache"
 ZIP_TMP_DIR = BASE_DIR / ".zip_tmp"
 UPLOAD_DIR = Path.home() / "Downloads" / "PCMobileDriveUploads"
@@ -108,8 +110,9 @@ SKIP_SEARCH_DIRS = {
     "appdata",
 }
 
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico"}
-THUMBNAILABLE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+RAW_IMAGE_EXTS = {".nef", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico", ".heic", ".avif"} | RAW_IMAGE_EXTS
+THUMBNAILABLE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"} | RAW_IMAGE_EXTS
 VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".mkv"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 TEXT_EXTS = {
@@ -307,14 +310,16 @@ def _get_unified_shortcuts() -> list[dict[str, Any]]:
         p = Path(p_str)
         if not p.exists():
             continue
-        if not (p.is_dir() or p.is_file()):
+        is_dir = p.is_dir()
+        is_file = p.is_file()
+        if not (is_dir or is_file):
             continue
         norm = os.path.normcase(str(p))
         if norm in seen:
             continue
         seen.add(norm)
         rec = {"name": (item.get("name") or p.name or str(p)).strip(), "path": str(p)}
-        if p.is_file():
+        if is_file:
             ext = p.suffix.lower()
             try:
                 fsize = int(p.stat().st_size)
@@ -913,7 +918,7 @@ def _scan_large_files_sync(
 
 def _prune_thumb_cache() -> None:
     try:
-        files = list(THUMB_CACHE_DIR.glob("*.jpg"))
+        files = list(THUMB_CACHE_DIR.glob("*.jpg")) + list(THUMB_CACHE_DIR.glob("*.webp"))
         if len(files) <= MAX_THUMB_CACHE_FILES + 100:
             return
         files.sort(key=lambda p: p.stat().st_mtime)
@@ -921,6 +926,173 @@ def _prune_thumb_cache() -> None:
             old.unlink(missing_ok=True)
     except Exception:
         pass
+
+
+def _apply_pil_orientation(im: Image.Image, orient: int) -> Image.Image:
+    if orient == 2:
+        return im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    if orient == 3:
+        return im.transpose(Image.Transpose.ROTATE_180)
+    if orient == 4:
+        return im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    if orient == 5:
+        return im.transpose(Image.Transpose.TRANSPOSE)
+    if orient == 6:
+        return im.transpose(Image.Transpose.ROTATE_270)
+    if orient == 7:
+        return im.transpose(Image.Transpose.TRANSVERSE)
+    if orient == 8:
+        return im.transpose(Image.Transpose.ROTATE_90)
+    return im
+
+
+def _parse_raw_tiff_meta_and_preview_loc(fpath: Path) -> tuple[dict[str, Any], int, tuple[int, int] | None]:
+    fsize = fpath.stat().st_size
+    with fpath.open("rb") as f:
+        hdr = f.read(min(fsize, 512 * 1024))
+    n = len(hdr)
+    if n < 16 or hdr[:2] not in (b"II", b"MM"):
+        return {}, 1, None
+    le = hdr[:2] == b"II"
+    u16 = "<H" if le else ">H"
+    u32 = "<I" if le else ">I"
+    e_fmt = "<HHI" if le else ">HHI"
+
+    def read_bytes_at(off: int, length: int) -> bytes:
+        if off < 0 or length <= 0 or off + length > fsize:
+            return b""
+        if off + length <= n:
+            return hdr[off : off + length]
+        with fpath.open("rb") as f2:
+            f2.seek(off)
+            return f2.read(length)
+
+    def read_ifd(off: int) -> tuple[dict[int, Any], int]:
+        if off <= 0 or off + 2 > fsize:
+            return {}, 0
+        raw_cnt = read_bytes_at(off, 2)
+        if len(raw_cnt) < 2:
+            return {}, 0
+        cnt = struct.unpack(u16, raw_cnt)[0]
+        if cnt > 512:
+            return {}, 0
+        raw_entries = read_bytes_at(off + 2, cnt * 12 + 4)
+        tags: dict[int, Any] = {}
+        sz_map = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
+        for i in range(cnt):
+            e = i * 12
+            if e + 12 > len(raw_entries):
+                break
+            tag, typ, num = struct.unpack_from(e_fmt, raw_entries, e)
+            val_slice = raw_entries[e + 8 : e + 12]
+            tot = sz_map.get(typ, 1) * num
+            if tot <= 4:
+                data = val_slice[:tot]
+            else:
+                ptr = struct.unpack(u32, val_slice)[0]
+                data = read_bytes_at(ptr, min(tot, 4096))
+            if typ == 2:
+                tags[tag] = data.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+            elif typ == 3 and len(data) >= 2:
+                vals = [struct.unpack_from(u16, data, k * 2)[0] for k in range(min(num, len(data) // 2))]
+                tags[tag] = vals[0] if len(vals) == 1 else vals
+            elif typ == 4 and len(data) >= 4:
+                vals = [struct.unpack_from(u32, data, k * 4)[0] for k in range(min(num, len(data) // 4))]
+                tags[tag] = vals[0] if len(vals) == 1 else vals
+            elif typ == 5 and len(data) >= 8:
+                num_v, den_v = struct.unpack_from(u32 + u32[1], data, 0)
+                tags[tag] = (num_v / den_v) if den_v else None
+        nxt = struct.unpack_from(u32, raw_entries, cnt * 12)[0] if len(raw_entries) >= cnt * 12 + 4 else 0
+        return tags, nxt
+
+    ifd0_off = struct.unpack_from(u32, hdr, 4)[0]
+    ifd0, _ = read_ifd(ifd0_off)
+    orient = int(ifd0.get(274) or 1) if isinstance(ifd0.get(274), int) else 1
+
+    best_loc = None
+    best_len = 0
+    queue = [ifd0_off]
+    visited: set[int] = set()
+    while queue:
+        cur_off = queue.pop(0)
+        if not cur_off or cur_off in visited:
+            continue
+        visited.add(cur_off)
+        tags, nxt = read_ifd(cur_off)
+        j_off = tags.get(0x0201)
+        j_len = tags.get(0x0202)
+        if isinstance(j_off, int) and isinstance(j_len, int) and j_len > best_len and j_off + j_len <= fsize:
+            if read_bytes_at(j_off, 2) == b"\xff\xd8":
+                best_len = j_len
+                best_loc = (j_off, j_len)
+        subs = tags.get(0x014A)
+        if isinstance(subs, int):
+            queue.append(subs)
+        elif isinstance(subs, list):
+            queue.extend(x for x in subs if isinstance(x, int))
+        if nxt:
+            queue.append(nxt)
+
+    sub_ptr = ifd0.get(0x8769)
+    sub = read_ifd(sub_ptr)[0] if isinstance(sub_ptr, int) else {}
+    out: dict[str, Any] = {}
+    make = str(ifd0.get(271) or "").strip()
+    model = str(ifd0.get(272) or "").strip()
+    if make and model:
+        out["camera"] = model if make.lower() in model.lower() else f"{make} {model}"
+    elif model or make:
+        out["camera"] = model or make
+    dt = str(sub.get(36867) or sub.get(36868) or ifd0.get(36867) or ifd0.get(306) or "").strip()
+    if dt:
+        out["taken_at"] = dt
+    if sub.get(42036):
+        out["lens"] = str(sub[42036]).strip()
+    fl = sub.get(37386) or sub.get(41989)
+    if isinstance(fl, (int, float)) and fl > 0:
+        out["focal"] = f"{int(round(fl))}mm" if abs(fl - round(fl)) < 0.15 else f"{fl:.1f}mm"
+    fn = sub.get(33437)
+    if isinstance(fn, (int, float)) and fn > 0:
+        out["aperture"] = f"f/{int(fn)}" if abs(fn - round(fn)) < 0.05 else f"f/{fn:.1f}"
+    et = sub.get(33434)
+    if isinstance(et, (int, float)) and et > 0:
+        out["shutter"] = f"1/{max(1, int(round(1.0 / et)))}s" if et < 0.5 else f"{et:.1f}s"
+    iso = sub.get(34855) or sub.get(34867)
+    if isinstance(iso, list) and iso:
+        iso = iso[0]
+    if isinstance(iso, int) and iso > 0:
+        out["iso"] = f"ISO {iso}"
+    return out, orient, best_loc
+
+
+def _read_raw_embedded_jpeg(fpath: Path) -> tuple[bytes | None, int]:
+    try:
+        _, orient, loc = _parse_raw_tiff_meta_and_preview_loc(fpath)
+        if loc:
+            off, length = loc
+            with fpath.open("rb") as f:
+                f.seek(off)
+                data = f.read(length)
+            if data[:2] == b"\xff\xd8":
+                return data, orient
+        with fpath.open("rb") as f:
+            head = f.read(8 * 1024 * 1024)
+        best = None
+        pos = 0
+        while pos < len(head):
+            s = head.find(b"\xff\xd8\xff", pos)
+            if s < 0:
+                break
+            e = head.find(b"\xff\xd9", s + 4096)
+            if e > s:
+                cand = head[s : e + 2]
+                if best is None or len(cand) > len(best):
+                    best = cand
+                pos = e + 2
+            else:
+                pos = s + 3
+        return best, orient
+    except Exception:
+        return None, 1
 
 
 def _build_thumbnail_sync(file_path: Path, width: int) -> Path:
@@ -932,14 +1104,29 @@ def _build_thumbnail_sync(file_path: Path, width: int) -> Path:
         return cached
 
     tmp = THUMB_CACHE_DIR / f"{key}_{secrets.token_hex(4)}.tmp"
-    with Image.open(file_path) as im:
+    is_raw = file_path.suffix.lower() in RAW_IMAGE_EXTS
+    raw_ori = 1
+    if is_raw:
+        jpg_bytes, raw_ori = _read_raw_embedded_jpeg(file_path)
+        if not jpg_bytes:
+            raise RuntimeError("该 RAW 文件不含可提取的预览图")
+        im_ctx = Image.open(io.BytesIO(jpg_bytes))
+    else:
+        im_ctx = Image.open(file_path)
+
+    with im_ctx as im:
         # JPEG DCT 快速 1/2~1/8 降采样解码，大幅降低大图 CPU 耗时
         if (im.format or "").upper() == "JPEG":
             try:
                 im.draft("RGB", (width * 2, width * 2))
             except Exception:
                 pass
-        im = ImageOps.exif_transpose(im)
+        j_ex = im.getexif()
+        j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+        if j_ori != 1:
+            im = ImageOps.exif_transpose(im)
+        elif is_raw and raw_ori != 1:
+            im = _apply_pil_orientation(im, raw_ori)
         if im.mode not in ("RGB", "L"):
             if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
                 bg = Image.new("RGB", im.size, (255, 255, 255))
@@ -951,7 +1138,7 @@ def _build_thumbnail_sync(file_path: Path, width: int) -> Path:
         elif im.mode == "L":
             im = im.convert("RGB")
         resample = Image.Resampling.BILINEAR if width <= 400 else Image.Resampling.LANCZOS
-        quality = 72 if width <= 400 else 84
+        quality = 72 if width <= 400 else 86
         im.thumbnail((width, width), resample)
         im.save(tmp, format="JPEG", quality=quality)
     tmp.replace(cached)
@@ -1102,14 +1289,35 @@ def _build_video_thumbnail_sync(file_path: Path, width: int) -> Path:
 
 def _get_image_meta_sync(file_path: Path) -> dict[str, Any]:
     st = file_path.stat()
+    ext = file_path.suffix.lower()
     meta: dict[str, Any] = {
         "name": file_path.name,
         "size": int(st.st_size),
         "width": 0,
         "height": 0,
-        "format": file_path.suffix.lstrip(".").upper(),
+        "format": ext.lstrip(".").upper(),
     }
-    if file_path.suffix.lower() in THUMBNAILABLE_EXTS:
+    if ext in RAW_IMAGE_EXTS:
+        try:
+            raw_ex, orient, loc = _parse_raw_tiff_meta_and_preview_loc(file_path)
+            meta.update(raw_ex)
+            if loc:
+                off, length = loc
+                with file_path.open("rb") as f:
+                    f.seek(off)
+                    jpg_b = f.read(length)
+                with Image.open(io.BytesIO(jpg_b)) as im:
+                    w, h = im.size
+                    j_ex = im.getexif()
+                    j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+                    eff_ori = j_ori if j_ori != 1 else orient
+                    if eff_ori in (5, 6, 7, 8):
+                        w, h = h, w
+                    meta["width"], meta["height"] = w, h
+        except Exception:
+            pass
+        return meta
+    if ext in THUMBNAILABLE_EXTS:
         with Image.open(file_path) as im:
             meta["width"], meta["height"] = im.size
             if im.format:
@@ -1292,14 +1500,10 @@ async def _tailscale_only_guard(request: Request, call_next):
     if CONFIG.get("tailscale_only", False):
         peer = request.client.host if request.client else ""
         if not _is_tailscale_or_local_ip(peer):
-            resp = JSONResponse(
+            return JSONResponse(
                 {"detail": "已开启「仅允许本机与 Tailscale 内网访问」，陌生局域网访问已被拦截。"},
                 status_code=403,
             )
-            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-            resp.headers.setdefault("Referrer-Policy", "same-origin")
-            return resp
     origin = (request.headers.get("origin") or "").strip()
     path = request.url.path or ""
     cors_ok = bool(
@@ -1316,9 +1520,6 @@ async def _tailscale_only_guard(request: Request, call_next):
                 "Access-Control-Allow-Headers": "Content-Type",
                 "Access-Control-Max-Age": "600",
                 "Vary": "Origin",
-                "X-Content-Type-Options": "nosniff",
-                "X-Frame-Options": "SAMEORIGIN",
-                "Referrer-Policy": "same-origin",
             },
         )
     resp = await call_next(request)
@@ -1700,6 +1901,281 @@ def _ensure_apple_touch_icon() -> Path:
     return icon_path
 
 
+@app.get("/gallery")
+@app.get("/gallery/")
+async def serve_gallery(request: Request) -> Response:
+    if not GALLERY_HTML_PATH.is_file():
+        raise HTTPException(status_code=404, detail="暗房画廊页面不存在")
+    st = GALLERY_HTML_PATH.stat()
+    etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+    return HTMLResponse(
+        GALLERY_HTML_PATH.read_text(encoding="utf-8"),
+        headers={"ETag": etag, "Cache-Control": "no-cache"},
+    )
+
+
+_gallery_list_cache: dict[str, Any] = {"ts": 0.0, "data": None, "etag": ""}
+
+
+def _invalidate_local_gallery_cache() -> None:
+    _gallery_list_cache["ts"] = 0.0
+    _gallery_list_cache["data"] = None
+    _gallery_list_cache["etag"] = ""
+
+
+@app.get("/api/gallery/list")
+async def api_gallery_list(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> Response:
+    _require_auth(pcfileweb_session)
+    now = time.monotonic()
+    data = _gallery_list_cache.get("data")
+    etag = _gallery_list_cache.get("etag") or ""
+    if data is None or (now - float(_gallery_list_cache.get("ts") or 0.0)) > 4.0:
+        data = await _cloud_json("GET", "/api/gallery/list")
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        etag = f'W/"{hashlib.sha1(raw).hexdigest()[:16]}"'
+        _gallery_list_cache["ts"] = now
+        _gallery_list_cache["data"] = data
+        _gallery_list_cache["etag"] = etag
+    inm = (request.headers.get("if-none-match") or "").strip()
+    if etag and inm == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+    return JSONResponse(data, headers={"ETag": etag, "Cache-Control": "no-cache"})
+
+
+@app.get("/api/gallery/similar")
+async def api_gallery_similar(
+    path: str = Query(...),
+    limit: int = Query(6),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    return await _cloud_json("GET", "/api/gallery/similar", params={"path": path, "limit": str(limit)})
+
+
+@app.get("/api/gallery/thumb")
+async def api_gallery_thumb(
+    path: str = Query(...),
+    w: int = Query(480),
+    v: str = Query(""),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> Response:
+    _require_auth(pcfileweb_session)
+    w_clamped = max(120, min(int(w or 480), 2048))
+    v_clean = (v or "").strip()[:64]
+    cc = "private, max-age=604800, immutable" if v_clean else "private, max-age=86400"
+    cached_file: Path | None = None
+    if v_clean:
+        THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        ckey = hashlib.sha1(f"gal|{path}|{w_clamped}|{v_clean}".encode("utf-8")).hexdigest()
+        cached_file = THUMB_CACHE_DIR / f"gal_{ckey}.webp"
+        if cached_file.is_file() and cached_file.stat().st_size > 0:
+            return FileResponse(path=str(cached_file), media_type="image/webp", headers={"Cache-Control": cc})
+    base, tok = _cloud_fs_info()
+    headers = {"X-Cloud-Token": tok} if tok else {}
+    sess = await _get_http_session()
+    try:
+        async with sess.get(
+            f"{base}/api/gallery/thumb",
+            params={"path": path, "w": str(w_clamped)},
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=25),
+        ) as resp:
+            raw = await resp.read()
+            if resp.status >= 400:
+                raise HTTPException(status_code=resp.status, detail="读取画廊缩略图失败")
+            ctype = resp.headers.get("Content-Type") or "image/webp"
+            if cached_file is not None and "webp" in ctype.lower() and 0 < len(raw) < 2 * 1024 * 1024:
+                try:
+                    tmp_p = THUMB_CACHE_DIR / f"{cached_file.stem}_{secrets.token_hex(4)}.tmp"
+                    tmp_p.write_bytes(raw)
+                    tmp_p.replace(cached_file)
+                    _prune_thumb_cache()
+                except Exception:
+                    pass
+            return Response(content=raw, media_type=ctype, headers={"Cache-Control": cc})
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"连接云端画廊失败：{e}")
+
+
+@app.get("/api/gallery/raw")
+async def api_gallery_raw(
+    path: str = Query(...),
+    download: int = Query(1),
+    pcfileweb_session: str | None = Cookie(default=None),
+):
+    _require_auth(pcfileweb_session)
+    base, tok = _cloud_fs_info()
+    headers = {"X-Cloud-Token": tok} if tok else {}
+    sess = await _get_http_session()
+    try:
+        resp = await sess.get(
+            f"{base}/api/gallery/raw",
+            params={"path": path, "download": str(download)},
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=120),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"连接云端画廊失败：{e}")
+    if resp.status >= 400:
+        resp.release()
+        raise HTTPException(status_code=resp.status, detail="读取画廊原片失败")
+    fname = path.replace("\\", "/").rsplit("/", 1)[-1] or "photo.jpg"
+    ctype = resp.headers.get("Content-Type") or mimetypes.guess_type(fname)[0] or "image/jpeg"
+    is_danger, force_attach = _is_dangerous_inline(fname, ctype)
+    out_hdrs = {
+        "Content-Disposition": _content_disposition(fname, as_attachment=(bool(download) or force_attach)),
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if is_danger:
+        out_hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+    if resp.headers.get("Content-Length"):
+        out_hdrs["Content-Length"] = resp.headers["Content-Length"]
+
+    async def _stream():
+        try:
+            async for chunk in resp.content.iter_chunked(256 * 1024):
+                yield chunk
+        finally:
+            resp.release()
+
+    return StreamingResponse(_stream(), status_code=resp.status, media_type=ctype, headers=out_hdrs)
+
+
+@app.post("/api/gallery/upload")
+async def api_gallery_upload(
+    files: list[UploadFile] = File(...),
+    album: str = Form(default=""),
+    overwrite: str = Form(default="0"),
+    replace_rel: str = Form(default=""),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> JSONResponse:
+    _require_auth(pcfileweb_session)
+    base, tok = _cloud_fs_info()
+    clean_album = "".join("_" if c in '\\/:*?"<>|' else c for c in (album or "")).strip().strip(".")
+    rel_dir = f"摄影画廊/{clean_album}" if clean_album else "摄影画廊"
+    ov_flag = "1" if (overwrite or "").strip().lower() in ("1", "true", "yes") else "0"
+    saved: list[str] = []
+    overwritten_cnt = 0
+    sess = await _get_http_session()
+    for uf in files:
+        orig = Path(uf.filename or "photo.jpg").name
+        ext = Path(orig).suffix.lower()
+        if ext not in ({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".avif"} | RAW_IMAGE_EXTS):
+            continue
+        uf.file.seek(0, os.SEEK_END)
+        fsize = uf.file.tell()
+        uf.file.seek(0)
+
+        async def _chunk_gen(upload_f=uf):
+            while True:
+                chunk = await upload_f.read(512 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+        hdrs = {"Content-Length": str(fsize)}
+        if tok:
+            hdrs["X-Cloud-Token"] = tok
+        params = {"target_dir": rel_dir, "filename": orig, "overwrite": ov_flag}
+        if ov_flag == "1" and replace_rel and len(files) == 1:
+            params["replace_rel"] = replace_rel.strip()
+        try:
+            async with sess.post(
+                f"{base}/api/upload",
+                params=params,
+                headers=hdrs,
+                data=_chunk_gen(),
+                timeout=aiohttp.ClientTimeout(total=300),
+            ) as resp:
+                res = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    raise HTTPException(status_code=resp.status, detail=res.get("detail") or "上传作品失败")
+                saved.append(res.get("name") or orig)
+                if res.get("overwritten"):
+                    overwritten_cnt += int(res.get("overwritten") or 1)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"上传到云端画廊失败：{e}")
+    _cloud_info_cache["ts"] = 0.0
+    _invalidate_local_gallery_cache()
+    if saved:
+        _record_activity("upload", f"暗房画廊收录 {len(saved)} 张作品", f"cloud://{rel_dir}", path=f"cloud://{rel_dir}")
+    return JSONResponse({
+        "ok": True,
+        "count": len(saved),
+        "saved": saved,
+        "overwritten": overwritten_cnt,
+        "album": clean_album or "默认画廊",
+    })
+
+
+class GalleryDeleteReq(BaseModel):
+    path: str = ""
+    paths: list[str] = []
+
+
+class GalleryMoveReq(BaseModel):
+    paths: list[str]
+    album: str = ""
+
+
+@app.post("/api/gallery/delete")
+async def api_gallery_delete(
+    req: GalleryDeleteReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    payload: dict[str, Any] = {"paths": req.paths} if req.paths else {"path": req.path}
+    res = await _cloud_json("POST", "/api/gallery/delete", json_body=payload)
+    _invalidate_local_gallery_cache()
+    return res
+
+
+@app.post("/api/gallery/move")
+async def api_gallery_move(
+    req: GalleryMoveReq,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    res = await _cloud_json("POST", "/api/gallery/move", json_body={"paths": req.paths, "album": req.album})
+    _invalidate_local_gallery_cache()
+    return res
+
+
+@app.post("/api/gallery/meta")
+async def api_gallery_meta(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    res = await _cloud_json("POST", "/api/gallery/meta", json_body=body if isinstance(body, dict) else {})
+    _invalidate_local_gallery_cache()
+    return res
+
+
+@app.post("/api/gallery/auto-match-exif")
+async def api_gallery_auto_match_exif(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    res = await _cloud_json("POST", "/api/gallery/auto-match-exif", json_body=body if isinstance(body, dict) else {})
+    if isinstance(body, dict) and isinstance(body.get("pairs"), list):
+        _invalidate_local_gallery_cache()
+    return res
+
+
 @app.get("/apple-touch-icon.png")
 @app.get("/apple-touch-icon-precomposed.png")
 @app.get("/favicon.ico")
@@ -2017,6 +2493,7 @@ async def api_me(pcfileweb_session: str | None = Cookie(default=None)) -> dict[s
 
 @app.get("/api/lan-check")
 async def api_lan_check(request: Request) -> JSONResponse:
+    # 由前端静默探测：判断当前访问设备与笔记本之间是否已建立同 Wi-Fi 局域网直连或 P2P 直连
     client_ip = _get_real_client_ip(request)
     ts_info = await asyncio.to_thread(_probe_tailscale_sync, False)
     self_ip = str(ts_info.get("self_ip") or "").strip()
@@ -2029,6 +2506,7 @@ async def api_lan_check(request: Request) -> JSONResponse:
     pinfo = peers.get(client_ip) or {}
     cur_addr = str(pinfo.get("cur_addr") or "").strip()
     if cur_addr:
+        # 解析 host:port（兼容 IPv4 与 [IPv6]:port）
         if cur_addr.startswith("["):
             host_part = cur_addr.split("]", 1)[0].lstrip("[")
         else:
@@ -2080,7 +2558,7 @@ async def api_settings_info(
             _probe_llbot_status(),
             _get_cloud_drive_info(force=force),
             asyncio.to_thread(_probe_tailscale_sync, force),
-            asyncio.to_thread(_probe_tcp_sync, astr_parsed.hostname, astr_parsed.port or 6185, 0.9) if astr_parsed.hostname else asyncio.sleep(0, result=False),
+            asyncio.to_thread(_probe_tcp_sync, astr_parsed.hostname or "", astr_parsed.port or 6185, 0.9),
         )
         probes = {
             "cache": cache_stats,
@@ -2368,18 +2846,13 @@ async def api_login(req: LoginReq, request: Request, response: Response) -> dict
 
 
 @app.post("/api/logout")
-async def api_logout(request: Request, response: Response, pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+async def api_logout(response: Response, pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
     sid = _extract_sid(pcfileweb_session)
     if sid:
         _sessions.pop(sid, None)
         _revoked_sids.add(sid)
         _save_sessions(force=True)
-    response.delete_cookie(
-        COOKIE_NAME,
-        httponly=True,
-        secure=_is_https_request(request),
-        samesite="lax",
-    )
+    response.delete_cookie(COOKIE_NAME)
     return {"ok": True}
 
 
@@ -2393,8 +2866,8 @@ async def api_change_password(
     _require_auth(pcfileweb_session)
     if not _verify_password(req.old_password, CONFIG["password_hash"]):
         raise HTTPException(status_code=400, detail="当前密码不正确")
-    if len(req.new_password.strip()) < 6:
-        raise HTTPException(status_code=400, detail="新密码至少 6 位")
+    if len(req.new_password.strip()) < 4:
+        raise HTTPException(status_code=400, detail="新密码至少 4 位")
 
     CONFIG["password_hash"] = _hash_password(req.new_password.strip())
     CONFIG["secret_key"] = secrets.token_hex(32)
@@ -2411,7 +2884,7 @@ async def api_change_password(
         except OSError:
             pass
 
-    client_ip = _get_real_client_ip(request)
+    client_ip = request.client.host if request.client else "unknown"
     ua = request.headers.get("user-agent", "")
     token = _make_token(CONFIG["secret_key"], client_ip=client_ip, ua=ua)
     response.set_cookie(
@@ -2419,7 +2892,6 @@ async def api_change_password(
         value=token,
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=_is_https_request(request),
         samesite="lax",
     )
     return {
@@ -2690,41 +3162,62 @@ async def api_search(
 @app.get("/api/thumb")
 async def api_thumb(
     path: str = Query(...),
-    w: int = Query(240, ge=80, le=1600),
+    w: int = Query(240, ge=80, le=2048),
+    v: str = Query(""),
     pcfileweb_session: str | None = Cookie(default=None),
-) -> FileResponse:
+) -> Response:
     _require_auth(pcfileweb_session)
+    v_clean = (v or "").strip()[:64]
+    cc = "private, max-age=604800, immutable" if v_clean else "private, max-age=86400"
     if _is_cloud_path(path):
         rel = _cloud_rel(path)
         ext = Path(rel).suffix.lower()
         if ext not in THUMBNAILABLE_EXTS:
             raise HTTPException(status_code=400, detail="不支持生成缩略图")
+        cached_file: Path | None = None
+        if v_clean:
+            THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            ckey = hashlib.sha1(f"cth|{rel}|{w}|{v_clean}".encode("utf-8")).hexdigest()
+            cached_file = THUMB_CACHE_DIR / f"cth_{ckey}.webp"
+            if cached_file.is_file() and cached_file.stat().st_size > 0:
+                return FileResponse(path=str(cached_file), media_type="image/webp", headers={"Cache-Control": cc})
         base, tok = _cloud_fs_info()
         async with _thumb_semaphore:
             try:
                 sess = await _get_http_session()
+                params = {"path": rel, "w": str(w)}
+                if v_clean:
+                    params["v"] = v_clean
                 async with sess.get(
-                    f"{base}/api/raw",
-                    params={"path": rel},
+                    f"{base}/api/thumb",
+                    params=params,
                     headers={"X-Cloud-Token": tok} if tok else {},
-                    timeout=aiohttp.ClientTimeout(total=20),
+                    timeout=aiohttp.ClientTimeout(total=25),
                 ) as resp:
                     if resp.status >= 400:
-                        raise HTTPException(status_code=resp.status, detail="拉取云端图片失败")
-                    raw_bytes = await resp.read()
-                thumb_path = await asyncio.to_thread(_build_cloud_thumb_sync, raw_bytes, f"{rel}|{len(raw_bytes)}", w)
+                        raise HTTPException(status_code=resp.status, detail="拉取云端缩略图失败")
+                    raw_t = await resp.read()
+                    ctype = resp.headers.get("Content-Type") or "image/webp"
+                if cached_file is not None and "webp" in ctype.lower() and 0 < len(raw_t) < 2 * 1024 * 1024:
+                    try:
+                        tmp_p = THUMB_CACHE_DIR / f"{cached_file.stem}_{secrets.token_hex(4)}.tmp"
+                        tmp_p.write_bytes(raw_t)
+                        tmp_p.replace(cached_file)
+                        _prune_thumb_cache()
+                    except Exception:
+                        pass
+                return Response(content=raw_t, media_type=ctype, headers={"Cache-Control": cc})
             except HTTPException:
                 raise
             except Exception as e:
                 raise HTTPException(status_code=500, detail=f"生成云端缩略图失败: {e}")
-        return FileResponse(path=str(thumb_path), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     real = _resolve_existing_path(path)
     if not real.is_file():
         raise HTTPException(status_code=400, detail="目标不是文件")
     ext = real.suffix.lower()
     if ext == ".svg":
-        return FileResponse(path=str(real), media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400, immutable"})
+        return FileResponse(path=str(real), media_type="image/svg+xml", headers={"Cache-Control": cc})
     if ext in VIDEO_EXTS:
         async with _thumb_semaphore:
             try:
@@ -2734,7 +3227,7 @@ async def api_thumb(
         return FileResponse(
             path=str(thumb_path),
             media_type="image/jpeg",
-            headers={"Cache-Control": "private, max-age=86400, immutable"},
+            headers={"Cache-Control": cc},
         )
     if ext not in THUMBNAILABLE_EXTS:
         raise HTTPException(status_code=400, detail="不支持生成缩略图")
@@ -2747,7 +3240,7 @@ async def api_thumb(
     return FileResponse(
         path=str(thumb_path),
         media_type="image/jpeg",
-        headers={"Cache-Control": "private, max-age=86400, immutable"},
+        headers={"Cache-Control": cc},
     )
 
 
@@ -2828,14 +3321,18 @@ def _parse_xlsx_bytes(raw: bytes, max_sheets: int = 12, max_rows: int = 300, max
             try:
                 ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
                 for si in ss_root.findall(f"{ns_main}si"):
-                    shared_strings.append("".join(t.text or "" for t in si.iter(f"{ns_main}t")))
+                    parts = [t.text or "" for t in si.iter(f"{ns_main}t")]
+                    shared_strings.append("".join(parts))
             except Exception:
                 pass
+
+        # Resolve sheet titles and zip entry paths
         sheet_specs: list[tuple[str, str]] = []
         rels_map: dict[str, str] = {}
         if "xl/_rels/workbook.xml.rels" in names_set:
             try:
-                for rel in ET.fromstring(zf.read("xl/_rels/workbook.xml.rels")):
+                rroot = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+                for rel in rroot:
                     rid = rel.attrib.get("Id") or ""
                     tgt = (rel.attrib.get("Target") or "").lstrip("/")
                     if rid and tgt:
@@ -2844,7 +3341,8 @@ def _parse_xlsx_bytes(raw: bytes, max_sheets: int = 12, max_rows: int = 300, max
                 pass
         if "xl/workbook.xml" in names_set:
             try:
-                for sh in ET.fromstring(zf.read("xl/workbook.xml")).iter(f"{ns_main}sheet"):
+                wroot = ET.fromstring(zf.read("xl/workbook.xml"))
+                for sh in wroot.iter(f"{ns_main}sheet"):
                     sname = sh.attrib.get("name") or f"Sheet{len(sheet_specs) + 1}"
                     rid = sh.attrib.get(ns_rel_attr) or ""
                     target = rels_map.get(rid, "")
@@ -2855,6 +3353,7 @@ def _parse_xlsx_bytes(raw: bytes, max_sheets: int = 12, max_rows: int = 300, max
         if not sheet_specs:
             ws_files = sorted(n for n in names_set if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
             sheet_specs = [(f"Sheet{i + 1}", wf) for i, wf in enumerate(ws_files)]
+
         for sname, ws_path in sheet_specs[:max_sheets]:
             try:
                 ws_root = ET.fromstring(zf.read(ws_path))
@@ -2900,9 +3399,10 @@ def _parse_xlsx_bytes(raw: bytes, max_sheets: int = 12, max_rows: int = 300, max
                 if any(cell.strip() != "" for cell in cur_row):
                     rows.append(cur_row)
             max_w = max((len(r) for r in rows), default=0)
+            norm_rows = [r + [""] * (max_w - len(r)) for r in rows]
             sheets_out.append({
                 "name": sname,
-                "rows": [r + [""] * (max_w - len(r)) for r in rows],
+                "rows": norm_rows,
                 "total_rows": total_rows,
                 "truncated": total_rows > max_rows,
             })
@@ -3586,7 +4086,7 @@ def _resolve_upload_target(raw_dir: str) -> Path:
         raise HTTPException(status_code=403, detail="禁止上传到系统回收站或保护目录")
     try:
         if os.path.commonpath([str(real).lower(), str(BASE_DIR.resolve()).lower()]) == str(BASE_DIR.resolve()).lower():
-            raise HTTPException(status_code=403, detail="为保护程序与配置安全，禁止上传或新建目录到网盘程序自身目录")
+            raise HTTPException(status_code=403, detail="为保护程序与配置安全，禁止修改网盘程序自身目录")
     except ValueError:
         pass
     return real
@@ -3619,6 +4119,7 @@ MAX_ZIP_SINGLE_READ_BYTES = 100 * 1024 * 1024
 
 def _decode_zip_filename(info: zipfile.ZipInfo) -> str:
     raw_name = info.filename
+    # 若未置 UTF-8 标志位 (0x800)，Windows 压缩工具常以 GBK/CP936 写入中文名
     if not (info.flag_bits & 0x800):
         try:
             return raw_name.encode("cp437").decode("gbk")
@@ -3664,7 +4165,14 @@ async def api_save_text(
         except OSError:
             pass
         raise HTTPException(status_code=500, detail=f"保存失败：{e}")
-    _record_activity("manage", f"编辑文档：{real.name}", str(real.parent), path=str(real.parent), size=len(raw_bytes), extra={"file_path": str(real)})
+    _record_activity(
+        "manage",
+        f"编辑文档：{real.name}",
+        str(real.parent),
+        path=str(real.parent),
+        size=len(raw_bytes),
+        extra={"file_path": str(real)},
+    )
     return {"ok": True, "path": str(real), "name": real.name, "size": len(raw_bytes)}
 
 
@@ -3728,7 +4236,8 @@ async def api_zip_list(
         total_uncomp = 0
         file_cnt = 0
         with zipfile.ZipFile(real, "r") as zf:
-            for info in zf.infolist():
+            infos = zf.infolist()
+            for info in infos:
                 disp = _decode_zip_filename(info)
                 is_dir = info.is_dir() or disp.endswith("/")
                 if not is_dir:
@@ -3791,13 +4300,16 @@ async def api_zip_entry(
                 raise HTTPException(status_code=413, detail="单个内部文件超过 100MB，请先一键解压到电脑后再下载")
             disp = _decode_zip_filename(info)
             leaf = disp.rstrip("/").rsplit("/", 1)[-1] or "file.bin"
-            return leaf, zf.read(info)
+            data = zf.read(info)
+            return leaf, data
 
     leaf, data = await asyncio.to_thread(_read_member)
     media_type, _ = mimetypes.guess_type(leaf)
     if not media_type:
         media_type = "application/octet-stream"
-    is_danger, force_attach = _is_dangerous_inline(leaf, media_type)
+    ext = Path(leaf).suffix.lower()
+    is_danger = media_type in {"text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "text/javascript", "application/javascript"} or ext in {".html", ".htm", ".xhtml", ".svg", ".xml", ".js"}
+    force_attach = ext in {".html", ".htm", ".xhtml", ".mhtml", ".js"}
     hdrs = {
         "Content-Disposition": _content_disposition(leaf, as_attachment=(bool(download) or force_attach)),
         "Cache-Control": "no-store",
@@ -3879,7 +4391,8 @@ async def api_zip_extract(
             infos = [i for i in zf.infolist() if not (i.is_dir() or _decode_zip_filename(i).endswith("/"))]
             if len(infos) > MAX_ZIP_EXTRACT_FILES:
                 raise HTTPException(status_code=400, detail=f"压缩包内文件数超过安全上限（最多 {MAX_ZIP_EXTRACT_FILES} 个）")
-            if sum(int(i.file_size or 0) for i in infos) > MAX_ZIP_EXTRACT_BYTES:
+            total_declared = sum(int(i.file_size or 0) for i in infos)
+            if total_declared > MAX_ZIP_EXTRACT_BYTES:
                 raise HTTPException(status_code=400, detail="解压后总大小超过 1.5GB 安全上限")
 
             base_folder = _unique_pc_dest(parent_dir, real.stem)

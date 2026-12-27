@@ -8,7 +8,9 @@
 
 ## 🎯 你能用它做什么？
 
-- **随时拿电脑文件**：手机浏览器直接打开电脑磁盘与常用目录（桌面、下载、文档等），支持搜索、首页置顶高频单文件、相册按年月时间轴分组，以及免下载在线预览（图片双指缩放、视频/音频、PDF、Word `.docx`、Excel `.xlsx` 多 Sheet 表格、Markdown、CSV、代码高亮、长文档页内找词高亮）。
+- **随时拿电脑文件**：手机浏览器直接打开电脑磁盘与常用目录（桌面、下载、文档等），支持搜索、首页置顶高频单文件、**NEF/RAW 与非 NEF 格式分组**、相册按年月时间轴分组，以及免下载在线预览（图片双指缩放与跟手滑图、**零依赖 Nikon `.NEF` / RAW 预览**、视频/音频、PDF、Word `.docx`、Excel `.xlsx` 多 Sheet 表格、Markdown、CSV、代码高亮、长文档页内找词高亮）。
+- **内置私人暗房摄影画廊（`/gallery`）**：专为摄影爱好者打造的独立展馆页面（搭配云端备用端即可 24 小时独立访问），支持原比例无裁剪瀑布流 / 时间轴 / 按格式视图、实时 RGB 暗房直方图与 5 色取色卡、**6 套创意 EXIF 参数水印分享图**（弥散悬浮、胶片齿孔、电影台词、东方竖排红印、拍立得、经典徕卡）、缺失 EXIF 照片 **4 合 1 参数吸管补全**（视觉指纹相似匹配 + 3ms 纯前端本地原图提参无需上传）、幻灯片自动展映与个人摄影数据统计舱。
+- **极速响应与多层缓存**：支持 `localStorage` 首屏秒开 + `ETag / 304` 静默校验、云端 24MB 缩略图内存 LRU、本地 SSD 缩略图缓存、目录 30 秒秒切缓存、移动端自适应 `480px / 180px` WebP 省流缩略图与双向大图预加载。
 - **压缩包免下载浏览 & 笔记轻编辑**：点开 `.zip` 即可在线查看目录、单文件预览/提取或安全解压（防 Zip Slip）；支持在手机上直接新建和编辑 `.md` / `.txt` / 代码文本。
 - **手机文件回传与同 Wi-Fi 自动加速**：支持批量上传到电脑指定目录，兼容 iPhone Safari / Chrome / Edge / Firefox 及 Android 主流浏览器；搭配 Tailscale `serve` 时自动探测同 Wi-Fi 局域网直连加速，出门 5G 自动走云端网关。
 - **添加到手机主屏幕当 App 用**：支持 PWA，添加到桌面后全屏打开，体验接近原生 App。
@@ -153,11 +155,12 @@
 
 ```text
 pc-mobile-drive/
-├── pcfileweb/                          # 核心手机网盘前后端
-│   ├── server.py                       # FastAPI 后端服务
-│   ├── index.html                      # 移动优先前端界面
+├── pcfileweb/                          # 核心手机网盘与暗房画廊前后端
+│   ├── server.py                       # FastAPI 后端服务（含 RAW 解析与本地缓存）
+│   ├── index.html                      # 移动优先网盘前端界面
+│   ├── gallery.html                    # 私人暗房摄影画廊前端（EXIF/水印/直方图）
 │   ├── config.example.json             # 配置文件参考模板
-│   └── cloud_fs_standby.py             # 可选：云端离线备用服务
+│   └── cloud_fs_standby.py             # 可选：云端离线备用与 24h 画廊服务
 ├── astrbot_plugin_cloud_pc_assistant/  # 可选：AstrBot 机器人联动插件
 ├── deploy/                             # 可选：Nginx 主备反代、Systemd 与云端恢复脚本
 ├── requirements.txt                    # Python 依赖清单
