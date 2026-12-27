@@ -97,8 +97,134 @@ def _xlsx_col_to_index(cell_ref: str) -> int:
 
 GALLERY_DIR = ROOT / "摄影画廊"
 GALLERY_CACHE_DIR = WEB_DIR / ".gallery_cache"
+CHUNK_UPLOAD_DIR = ROOT / ".upload_chunks"
+CHUNK_EXPIRE_SECONDS = 24 * 3600
+MAX_CHUNK_SIZE = 16 * 1024 * 1024
+MAX_TOTAL_CHUNKS = 2048
 RAW_IMAGE_EXTS = {".nef", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef"}
 GALLERY_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".avif"} | RAW_IMAGE_EXTS
+
+SW_JS_BYTES = r"""const SHELL_CACHE = 'pcmd-shell-v1';
+const THUMB_CACHE = 'pcmd-thumbs-v1';
+const MAX_THUMBS = 220;
+
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  e.waitUntil(
+    caches.open(SHELL_CACHE).then((c) =>
+      c.addAll(['/', '/gallery', '/manifest.json', '/apple-touch-icon.png?v=2']).catch(() => {})
+    )
+  );
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== THUMB_CACHE).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+async function trimThumbCache() {
+  try {
+    const c = await caches.open(THUMB_CACHE);
+    const keys = await c.keys();
+    if (keys.length > MAX_THUMBS) {
+      const over = keys.length - MAX_THUMBS;
+      for (let i = 0; i < over; i++) await c.delete(keys[i]);
+    }
+  } catch (_) {}
+}
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  const p = url.pathname;
+
+  if (p === '/apple-touch-icon.png' || p === '/login-bg.webp' || p === '/manifest.json' || p === '/favicon.ico') {
+    e.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        const hit = await cache.match(req);
+        const net = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
+        return hit || (await net) || new Response('', { status: 504 });
+      })
+    );
+    return;
+  }
+
+  if (p === '/' || p === '/gallery' || p === '/gallery/') {
+    e.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        const key = p === '/gallery/' ? '/gallery' : p;
+        const cached = await cache.match(key);
+        const netP = fetch(req, { cache: 'no-cache' })
+          .then((r) => { if (r && r.ok) cache.put(key, r.clone()); return r; })
+          .catch(() => null);
+        if (!cached) {
+          const r = await netP;
+          return r || new Response('Offline', { status: 503 });
+        }
+        let timer;
+        const winner = await Promise.race([
+          netP.then((r) => r || cached),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(cached), 380); }),
+        ]);
+        clearTimeout(timer);
+        return winner;
+      })
+    );
+    return;
+  }
+
+  if ((p === '/api/gallery/thumb' || p === '/api/thumb') && url.searchParams.get('v')) {
+    e.respondWith(
+      caches.open(THUMB_CACHE).then(async (cache) => {
+        const hit = await cache.match(req);
+        if (hit) return hit;
+        const r = await fetch(req);
+        if (r && r.ok) cache.put(req, r.clone()).then(trimThumbCache).catch(() => {});
+        return r;
+      })
+    );
+    return;
+  }
+});
+""".encode("utf-8")
+
+
+def _cleanup_expired_chunks() -> None:
+    try:
+        if not CHUNK_UPLOAD_DIR.is_dir():
+            return
+        now = time.time()
+        for d in CHUNK_UPLOAD_DIR.iterdir():
+            if not d.is_dir():
+                continue
+            try:
+                if now - d.stat().st_mtime > CHUNK_EXPIRE_SECONDS:
+                    shutil.rmtree(d, ignore_errors=True)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def _valid_chunk_uid(uid: str) -> str:
+    s = (uid or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{16,40}", s):
+        raise ValueError("无效的 upload_id")
+    return s
+
+
+def _expected_chunk_len(total_size: int, chunk_size: int, total_chunks: int, idx: int) -> int:
+    if idx < 0 or idx >= total_chunks:
+        return -1
+    if idx < total_chunks - 1:
+        return chunk_size
+    rem = total_size - (total_chunks - 1) * chunk_size
+    return rem if rem > 0 else 0
 _gallery_exif_mem: dict | None = None
 _gallery_meta_mem: dict | None = None
 _gallery_lock = threading.RLock()
@@ -1890,6 +2016,15 @@ class CloudFSHandler(BaseHTTPRequestHandler):
             self._send_bytes(200, bg.read_bytes(), "image/webp", {"Cache-Control": "public, max-age=86400"})
             return
 
+        if path_only == "/sw.js":
+            self._send_bytes(
+                200,
+                SW_JS_BYTES,
+                "application/javascript; charset=utf-8",
+                {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+            )
+            return
+
         if path_only == "/manifest.json":
             cfg = load_cfg()
             sname = str(cfg.get("site_name") or "PC Mobile Drive")
@@ -1963,6 +2098,10 @@ class CloudFSHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path_only == "/api/pc-gallery-sync/config":
+                self._send_json(200, {"ok": True, "pc_online": False})
+                return
+
             if path_only == "/api/info":
                 self._send_json(200, _cloud_info_obj())
                 return
@@ -2707,6 +2846,210 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                         })
                 candidates.sort(key=lambda x: x["score"], reverse=True)
                 self._send_json(200, {"ok": True, "missing_count": len(missing), "candidates": candidates})
+                return
+
+            if path_only in ("/api/pc-gallery-sync/scan", "/api/pc-gallery-sync/run"):
+                self._send_json(503, {"detail": "电脑当前未开机，开机后即可一键增量同步电脑修图目录"})
+                return
+
+            if path_only in ("/api/upload-chunk/init", "/api/gallery/upload-chunk/init"):
+                _cleanup_expired_chunks()
+                data = self._read_json_body()
+                raw_name = Path(str(data.get("filename") or "upload.bin")).name
+                safe_name = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_name).strip()
+                if not safe_name or safe_name in (".", ".."):
+                    safe_name = "upload.bin"
+                total_size = int(data.get("total_size") or 0)
+                chunk_size = max(256 * 1024, min(int(data.get("chunk_size") or (4 * 1024 * 1024)), MAX_CHUNK_SIZE))
+                total_chunks = int(data.get("total_chunks") or ((total_size + chunk_size - 1) // chunk_size if total_size > 0 else 1))
+                if total_size < 0 or total_chunks < 1 or total_chunks > MAX_TOTAL_CHUNKS:
+                    self._send_json(400, {"detail": "文件大小或分片数量超出限制"})
+                    return
+                is_gallery = bool(data.get("is_gallery"))
+                raw_album = str(data.get("album") or "").strip()
+                if raw_album in ("默认画廊", "未分类"):
+                    raw_album = ""
+                clean_album = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_album).strip().strip(".")
+                if is_gallery:
+                    if Path(safe_name).suffix.lower() not in GALLERY_IMAGE_EXTS:
+                        self._send_json(400, {"detail": "不支持的图片格式"})
+                        return
+                    target_rel = f"摄影画廊/{clean_album}" if clean_album else "摄影画廊"
+                else:
+                    _, target_rel = resolve_path(str(data.get("target_dir") or ""))
+                overwrite_flag = bool(data.get("overwrite"))
+                replace_rel = str(data.get("replace_rel") or "").strip()
+                file_mtime = str(data.get("file_mtime") or "0")
+                uid = hashlib.sha1(
+                    f"cloud|{int(is_gallery)}|{target_rel}|{safe_name}|{total_size}|{file_mtime}".encode("utf-8")
+                ).hexdigest()[:24]
+                sess_dir = CHUNK_UPLOAD_DIR / uid
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                meta_f = sess_dir / "meta.json"
+                uploaded: list[int] = []
+                resumed = False
+                if meta_f.is_file():
+                    try:
+                        prev = json.loads(meta_f.read_text(encoding="utf-8"))
+                        if (
+                            int(prev.get("total_size", -1)) == total_size
+                            and int(prev.get("chunk_size", -1)) == chunk_size
+                            and int(prev.get("total_chunks", -1)) == total_chunks
+                        ):
+                            for i in range(total_chunks):
+                                pf = sess_dir / f"part_{i:06d}"
+                                if pf.is_file() and pf.stat().st_size == _expected_chunk_len(total_size, chunk_size, total_chunks, i):
+                                    uploaded.append(i)
+                            resumed = len(uploaded) > 0
+                        else:
+                            for old_p in sess_dir.glob("part_*"):
+                                old_p.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                meta = {
+                    "upload_id": uid,
+                    "target_rel": target_rel,
+                    "filename": safe_name,
+                    "total_size": total_size,
+                    "chunk_size": chunk_size,
+                    "total_chunks": total_chunks,
+                    "is_gallery": is_gallery,
+                    "album": clean_album,
+                    "overwrite": overwrite_flag,
+                    "replace_rel": replace_rel,
+                    "updated_at": time.time(),
+                }
+                meta_f.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+                self._send_json(200, {
+                    "ok": True,
+                    "upload_id": uid,
+                    "chunk_size": chunk_size,
+                    "total_chunks": total_chunks,
+                    "uploaded_chunks": uploaded,
+                    "resumed": resumed,
+                })
+                return
+
+            if path_only in ("/api/upload-chunk/part", "/api/gallery/upload-chunk/part"):
+                uid = _valid_chunk_uid(qget("upload_id"))
+                idx = int(qget("index", "-1"))
+                sess_dir = CHUNK_UPLOAD_DIR / uid
+                meta_f = sess_dir / "meta.json"
+                if not meta_f.is_file():
+                    self._send_json(404, {"detail": "上传会话不存在或已过期，请重新上传"})
+                    return
+                meta = json.loads(meta_f.read_text(encoding="utf-8"))
+                total_chunks = int(meta["total_chunks"])
+                total_size = int(meta["total_size"])
+                chunk_size = int(meta["chunk_size"])
+                exp_len = _expected_chunk_len(total_size, chunk_size, total_chunks, idx)
+                if exp_len < 0:
+                    self._send_json(400, {"detail": "无效的分片序号"})
+                    return
+                clen = int(self.headers.get("Content-Length") or "0")
+                if clen < 0 or clen > MAX_CHUNK_SIZE + 65536:
+                    self._send_json(413, {"detail": "分片体积异常"})
+                    return
+                tmp_part = sess_dir / f"part_{idx:06d}_{secrets.token_hex(3)}.tmp"
+                final_part = sess_dir / f"part_{idx:06d}"
+                rem = clen
+                got = 0
+                try:
+                    with tmp_part.open("wb") as f:
+                        while rem > 0:
+                            buf = self.rfile.read(min(256 * 1024, rem))
+                            if not buf:
+                                break
+                            f.write(buf)
+                            got += len(buf)
+                            rem -= len(buf)
+                    if exp_len > 0 and got != exp_len:
+                        tmp_part.unlink(missing_ok=True)
+                        self._send_json(400, {"detail": f"分片 #{idx} 长度不完整 ({got}/{exp_len})"})
+                        return
+                    os.replace(str(tmp_part), str(final_part))
+                    try:
+                        os.utime(sess_dir, None)
+                    except OSError:
+                        pass
+                finally:
+                    if tmp_part.exists():
+                        tmp_part.unlink(missing_ok=True)
+                self._send_json(200, {"ok": True, "index": idx, "size": got})
+                return
+
+            if path_only in ("/api/upload-chunk/finish", "/api/gallery/upload-chunk/finish"):
+                data = self._read_json_body()
+                uid = _valid_chunk_uid(str(data.get("upload_id") or ""))
+                sess_dir = CHUNK_UPLOAD_DIR / uid
+                meta_f = sess_dir / "meta.json"
+                if not meta_f.is_file():
+                    self._send_json(404, {"detail": "上传会话不存在或已过期"})
+                    return
+                meta = json.loads(meta_f.read_text(encoding="utf-8"))
+                total_chunks = int(meta["total_chunks"])
+                total_size = int(meta["total_size"])
+                chunk_size = int(meta["chunk_size"])
+                for i in range(total_chunks):
+                    pf = sess_dir / f"part_{i:06d}"
+                    exp_len = _expected_chunk_len(total_size, chunk_size, total_chunks, i)
+                    if not pf.is_file() or (exp_len > 0 and pf.stat().st_size != exp_len):
+                        self._send_json(400, {"detail": f"缺少分片 #{i}，请重试续传"})
+                        return
+                is_gallery = bool(meta.get("is_gallery"))
+                safe_name = str(meta["filename"])
+                target_rel = str(meta.get("target_rel") or "")
+                dest_dir, _ = resolve_path(target_rel)
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                merged_tmp = dest_dir / f".merge_{secrets.token_hex(6)}.tmp"
+                was_ov = False
+                stales: list[str] = []
+                try:
+                    with merged_tmp.open("wb") as out_f:
+                        for i in range(total_chunks):
+                            pf = sess_dir / f"part_{i:06d}"
+                            with pf.open("rb") as in_f:
+                                shutil.copyfileobj(in_f, out_f, 512 * 1024)
+                    in_gal = is_gallery or target_rel == "摄影画廊" or target_rel.startswith("摄影画廊/")
+                    if in_gal:
+                        with _gallery_lock:
+                            dest, was_ov, stales = _prepare_gallery_dest(
+                                dest_dir,
+                                safe_name,
+                                bool(meta.get("overwrite")),
+                                str(meta.get("replace_rel") or ""),
+                            )
+                            os.replace(str(merged_tmp), str(dest))
+                            try:
+                                os.utime(dest, None)
+                            except OSError:
+                                pass
+                            try:
+                                stales.append(dest.resolve().relative_to(GALLERY_DIR.resolve()).as_posix())
+                            except Exception:
+                                pass
+                        if stales:
+                            _purge_gallery_exif_rels(stales)
+                        _invalidate_gallery_cache()
+                        _prewarm_gallery_files([dest])
+                    else:
+                        dest = _unique_dest(dest_dir, safe_name)
+                        os.replace(str(merged_tmp), str(dest))
+                finally:
+                    if merged_tmp.exists():
+                        merged_tmp.unlink(missing_ok=True)
+                    shutil.rmtree(sess_dir, ignore_errors=True)
+                final_rel = dest.relative_to(ROOT).as_posix()
+                self._send_json(200, {
+                    "ok": True,
+                    "count": 1,
+                    "name": dest.name,
+                    "saved": [dest.name],
+                    "size": dest.stat().st_size,
+                    "path": cloud_uri(final_rel),
+                    "overwritten": 1 if was_ov else 0,
+                    "album": str(meta.get("album") or "默认画廊"),
+                })
                 return
 
             if path_only == "/api/cache/clear":

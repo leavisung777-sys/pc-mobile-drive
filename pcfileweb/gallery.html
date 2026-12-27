@@ -1229,15 +1229,382 @@
       font-weight: 700;
     }
     .wm-style-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      display: flex;
+      align-items: center;
       gap: 6px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      padding: 2px 1px 4px;
     }
+    .wm-style-grid::-webkit-scrollbar { display: none; }
     .wm-style-grid .g-btn {
       justify-content: center;
-      padding: 6px 5px;
+      padding: 6px 10px;
       font-size: 11.5px;
       white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .wm-opt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .wm-ratio-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--soft);
+      border: 0.5px solid var(--border);
+      border-radius: 999px;
+      padding: 2px;
+    }
+    .wm-ratio-btn {
+      border: none;
+      background: transparent;
+      color: var(--sub);
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .wm-ratio-btn.active {
+      background: var(--bg-elev);
+      color: var(--text);
+      box-shadow: 0 1px 5px rgba(0, 0, 0, 0.22);
+    }
+    .batch-wm-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      max-height: 44dvh;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+      padding: 2px 0;
+    }
+    .batch-wm-card {
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #141418;
+      border: 0.5px solid var(--border);
+      aspect-ratio: 3 / 4;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .batch-wm-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .batch-wm-dl {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      padding: 3px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      background: rgba(10, 10, 14, 0.78);
+      color: #fff;
+      border: 0.5px solid rgba(255, 255, 255, 0.22);
+      cursor: pointer;
+    }
+    /* Before / After Interactive Comparison Slider */
+    .cmp-stage {
+      position: relative;
+      width: 100%;
+      height: 54dvh;
+      max-height: 520px;
+      background: #0a0a0d;
+      border-radius: 12px;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: ew-resize;
+      border: 0.5px solid var(--border);
+    }
+    .cmp-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+      display: block;
+    }
+    .cmp-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.7);
+      pointer-events: none;
+      z-index: 4;
+    }
+    .cmp-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(14, 14, 18, 0.86);
+      color: #fff;
+      border: 2px solid #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+      pointer-events: none;
+      z-index: 5;
+    }
+    .cmp-tag {
+      position: absolute;
+      top: 10px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(10, 10, 14, 0.72);
+      color: #fff;
+      border: 0.5px solid rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(8px);
+      pointer-events: none;
+      z-index: 4;
+      max-width: 44%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cmp-tag.left { left: 10px; }
+    .cmp-tag.right { right: 10px; }
+    .cmp-pc-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 0.5px solid var(--border);
+      font-size: 11.5px;
+      color: var(--sub);
+    }
+    .cmp-pc-bar.matched {
+      background: rgba(52, 199, 89, 0.08);
+      border-color: rgba(52, 199, 89, 0.28);
+      color: #a7f3d0;
+    }
+    .cmp-pc-status {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cmp-foot-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cmp-exp-preview-wrap {
+      position: relative;
+      width: 100%;
+      min-height: 220px;
+      max-height: 52dvh;
+      background: #09090c;
+      border-radius: 12px;
+      border: 0.5px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 8px;
+    }
+    .cmp-exp-preview-wrap img {
+      max-width: 100%;
+      max-height: 50dvh;
+      width: auto;
+      height: auto;
+      border-radius: 6px;
+      display: block;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    }
+    .cmp-exp-opts {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Redesigned Darkroom PC Sync Studio */
+    .ps-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(34, 197, 94, 0.14);
+      color: #4ade80;
+      border: 0.5px solid rgba(34, 197, 94, 0.35);
+    }
+    .ps-status-pill.offline {
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--sub);
+      border-color: rgba(148, 163, 184, 0.3);
+    }
+    .ps-card {
+      background: var(--bg);
+      border: 0.5px solid var(--border);
+      border-radius: 13px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ps-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .ps-card-hint {
+      font-size: 11px;
+      color: var(--sub);
+      font-weight: 400;
+    }
+    .ps-field-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ps-collapsed-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 0.5px solid var(--border);
+      font-size: 12px;
+    }
+    .ps-dir-picker {
+      background: var(--bg-elev);
+      border: 0.5px solid rgba(226, 6, 19, 0.35);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ps-dir-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 140px;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+    }
+    .ps-toggle-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ps-toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--soft);
+      border: 0.5px solid var(--border);
+      font-size: 11.5px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .ps-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .ps-kpi-box {
+      background: var(--bg);
+      border: 0.5px solid var(--border);
+      border-radius: 11px;
+      padding: 9px 10px;
+      text-align: center;
+    }
+    .ps-kpi-val {
+      font-size: 17px;
+      font-weight: 800;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      line-height: 1.2;
+    }
+    .ps-kpi-lbl {
+      font-size: 10.5px;
+      color: var(--sub);
+      margin-top: 2px;
+    }
+    .ps-filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ps-photo-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 0.5px solid var(--border);
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .ps-photo-row.is-done {
+      border-color: rgba(34, 197, 94, 0.4);
+      background: rgba(34, 197, 94, 0.06);
+    }
+    .ps-photo-row.is-err {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: rgba(239, 68, 68, 0.06);
+    }
+    .ps-thumb {
+      width: 48px;
+      height: 48px;
+      border-radius: 7px;
+      object-fit: cover;
+      background: #18181b;
+      flex-shrink: 0;
+      border: 0.5px solid var(--border);
+    }
+    .ps-row-state {
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+      color: var(--sub);
     }
     html[data-theme="light"] .viewer-img {
       box-shadow: 0 16px 46px rgba(0, 0, 0, 0.16);
@@ -1290,8 +1657,8 @@
       .seg-btn { padding: 5px 9px; font-size: 11.5px; }
       .g-select { padding: 5px 24px 5px 9px; font-size: 11.5px; }
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .wm-style-grid { grid-template-columns: repeat(3, 1fr); gap: 5px; }
-      .wm-style-grid .g-btn { padding: 6px 4px; font-size: 11px; }
+      .wm-style-grid { gap: 5px; }
+      .wm-style-grid .g-btn { padding: 6px 9px; font-size: 11px; }
       .viewer-top { padding: max(10px, env(safe-area-inset-top)) 10px 8px; gap: 6px; }
       .viewer-counter { font-size: 11.5px; white-space: nowrap; }
       .viewer-tools { gap: 4px; flex-wrap: nowrap; }
@@ -1581,6 +1948,7 @@
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
               <button id="heroSlideBtn" class="g-btn accent" type="button" title="全屏幻灯片展映">▶ 展映</button>
               <button id="randomWalkBtn" class="g-btn" type="button" title="随机漫游一张作品">✨ 随机</button>
+              <button id="heroPcSyncBtn" class="g-btn" type="button" title="从电脑修图目录一键增量同步新图（自动借原片 EXIF）">🔄 电脑同步</button>
               <button id="openStatsBtn" class="g-btn" type="button" title="查看个人摄影数据舱">📊 摄影志</button>
             </div>
           </div>
@@ -1649,6 +2017,7 @@
         <button id="viewerStarBtn" class="g-btn icon-only" type="button" title="星标精选">☆</button>
         <button id="slideToggleBtn" class="g-btn icon-only" type="button" title="幻灯片自动展映">▶</button>
         <button id="filmstripToggleBtn" class="g-btn icon-only" type="button" title="显示/隐藏胶片缩略图带">🎞️</button>
+        <button id="viewerCompareBtn" class="g-btn icon-only" type="button" title="修图前后对比滑杆">⚖️</button>
         <button id="infoDrawerBtn" class="g-btn" type="button" title="暗房直方图 / 日记 / 编辑参数">📊<span class="v-lbl"> 暗房</span></button>
         <button id="wmShareBtn" class="g-btn accent" type="button" title="生成徕卡水印图">🖼️<span class="v-lbl"> 水印</span></button>
         <button id="viewerRawDl" class="g-btn icon-only" type="button" title="保存无损原片">⬇️</button>
@@ -1808,7 +2177,8 @@
         <input id="galRawFileInput" type="file" multiple class="hidden" />
         <button id="pickPhotosBtn" class="g-btn accent" type="button" style="justify-content:center;padding:11px;font-size:14px;">🖼️ 从相册批量选图（支持一次多选）</button>
         <button id="pickRawFilesBtn" class="g-btn" type="button" style="justify-content:center;padding:9px;font-size:13px;">📂 从“文件”批量选原片（支持 JPG / PNG / NEF）</button>
-        <div style="font-size:11.5px;color:var(--muted);line-height:1.5;">💡 多选照片将自动<strong>3 通道并发加速上传</strong>并预热缩略图，自动查重覆盖，完整保留相机 EXIF 参数。</div>
+        <button id="openPcSyncBtn" class="g-btn" type="button" style="justify-content:center;padding:9px;font-size:13px;">🔄 从电脑修图目录一键同步（自动借原片 EXIF）</button>
+        <div style="font-size:11.5px;color:var(--muted);line-height:1.5;">💡 多选照片自动<strong>3 通道并发加速</strong>；超过 8MB 的大文件自动开启<strong>4MB 分片断点续传</strong>，断网重传不丢进度。</div>
         <div id="uploadProgBox" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
           <div id="uploadProgText" style="font-size:12px;color:var(--sub);">准备上传...</div>
           <div class="prog-track"><div id="uploadProgFill" class="prog-fill"></div></div>
@@ -1841,6 +2211,7 @@
     <div style="font-size:13px;font-weight:700;white-space:nowrap;">已选 <span id="batchSelCount" style="color:var(--leica);">0</span> 张</div>
     <div class="batch-dock-btns">
       <button id="batchSelectAllBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">全选</button>
+      <button id="batchWmBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">🎨 水印</button>
       <button id="batchMoveBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">📁 移影集</button>
       <button id="batchDelBtn" class="g-btn accent" type="button" style="padding:6px 10px;font-size:12px;">🗑️ 删除</button>
       <button id="batchDoneBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">完成</button>
@@ -1904,32 +2275,290 @@
     </div>
   </div>
 
-  <!-- Leica Frame Watermark Export Modal -->
+  <!-- Creative Watermark Frame Export Modal (10 Curated Styles + Ratio Framing) -->
   <div id="wmMask" class="modal-mask">
-    <div class="modal-card" style="max-width:500px;">
+    <div class="modal-card" style="max-width:520px;">
       <div class="modal-head">
-        <span>🖼️ 创意摄影边框分享图</span>
+        <span>🖼️ 创意摄影水印工作室（10 套高定模板）</span>
         <button id="closeWmBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
       </div>
-      <div class="modal-body" style="padding:12px 14px;gap:9px;max-height:86dvh;">
-        <div class="wm-style-grid">
-          <button id="wmBlurBtn" class="g-btn accent" type="button">🌫️ 弥散悬浮</button>
-          <button id="wmFilmBtn" class="g-btn" type="button">🎞️ 胶片齿孔</button>
-          <button id="wmCinemaBtn" class="g-btn" type="button">🎬 电影台词</button>
-          <button id="wmVerticalBtn" class="g-btn" type="button">📜 东方竖排</button>
-          <button id="wmPolaroidBtn" class="g-btn" type="button">📸 拍立得</button>
-          <button id="wmLeicaBtn" class="g-btn" type="button">🔴 经典徕卡</button>
+      <div class="modal-body" style="padding:12px 14px;gap:9px;max-height:88dvh;">
+        <div class="wm-style-grid" id="wmStyleStrip">
+          <button id="wmBlurBtn" class="g-btn accent" type="button" data-wm-st="blur">🌫️ 弥散悬浮</button>
+          <button id="wmHasselBtn" class="g-btn" type="button" data-wm-st="hasselblad">🟠 哈苏暗黑</button>
+          <button id="wmExhibitBtn" class="g-btn" type="button" data-wm-st="exhibition">🖼️ 画展铭牌</button>
+          <button id="wmPaletteBtn" class="g-btn" type="button" data-wm-st="palette">🎨 胶片色卡</button>
+          <button id="wmMagBtn" class="g-btn" type="button" data-wm-st="magazine">📰 杂志封面</button>
+          <button id="wmFilmBtn" class="g-btn" type="button" data-wm-st="film">🎞️ 胶片齿孔</button>
+          <button id="wmCinemaBtn" class="g-btn" type="button" data-wm-st="cinema">🎬 电影台词</button>
+          <button id="wmVerticalBtn" class="g-btn" type="button" data-wm-st="vertical">📜 东方竖排</button>
+          <button id="wmPolaroidBtn" class="g-btn" type="button" data-wm-st="polaroid">📸 拍立得</button>
+          <button id="wmLeicaBtn" class="g-btn" type="button" data-wm-st="leica">🔴 经典徕卡</button>
+        </div>
+        <div class="wm-opt-row">
+          <div class="wm-ratio-pills" id="wmRatioPills">
+            <button id="wmRatioAutoBtn" class="wm-ratio-btn active" type="button" data-wm-ratio="auto">原比例</button>
+            <button id="wmRatio34Btn" class="wm-ratio-btn" type="button" data-wm-ratio="3:4">3:4 小红书</button>
+            <button id="wmRatio11Btn" class="wm-ratio-btn" type="button" data-wm-ratio="1:1">1:1 朋友圈</button>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--sub);cursor:pointer;">
+            <input id="wmShowExifChk" type="checkbox" checked style="accent-color:var(--leica);width:14px;height:14px;" />
+            <span>显示相机参数</span>
+          </label>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
-          <input id="wmCaptionInput" class="g-input" type="text" placeholder="✍️ 附上一句想说的话（6 种风格自动适配排版）" maxlength="120" style="padding:7px 10px;font-size:12.5px;" />
+          <input id="wmCaptionInput" class="g-input" type="text" placeholder="✍️ 附上一句想说的话（10 套模板自动适配排版）" maxlength="120" style="padding:7px 10px;font-size:12.5px;" />
           <button id="wmSaveCapBtn" class="g-btn" type="button" style="white-space:nowrap;padding:7px 10px;font-size:12px;" title="同时保存到作品日记">💾 存日记</button>
         </div>
         <div id="wmLoading" style="text-align:center;padding:24px;font-size:13px;color:var(--sub);">正在渲染高清创意边框图...</div>
         <img id="wmPreviewImg" class="wm-preview-img hidden" alt="水印分享图" />
-        <div style="font-size:11.5px;color:var(--sub);text-align:center;">👆 手机端可<strong>长按上方图片存相册</strong>，或点下方保存</div>
+        <div style="font-size:11.5px;color:var(--sub);text-align:center;">👆 左右划动上方可选 10 套模板；手机端可直接<strong>长按图片存相册</strong>或点下方保存</div>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
           <button id="wmNativeShareBtn" class="g-btn accent hidden" type="button">📤 存到相册 / 发朋友圈</button>
           <button id="wmDownloadBtn" class="g-btn" type="button">💾 保存分享图</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Batch Watermark Export Modal (Up to 12 Photos for 9-Grid Posts) -->
+  <div id="batchWmMask" class="modal-mask" style="z-index:123;">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <span id="batchWmTitle">🎨 批量一键套水印</span>
+        <button id="closeBatchWmBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
+      </div>
+      <div class="modal-body" style="padding:12px 14px;gap:10px;max-height:88dvh;">
+        <div class="wm-style-grid" id="batchWmStyleStrip">
+          <button class="g-btn accent" type="button" data-bwm-st="blur">🌫️ 弥散悬浮</button>
+          <button class="g-btn" type="button" data-bwm-st="hasselblad">🟠 哈苏暗黑</button>
+          <button class="g-btn" type="button" data-bwm-st="exhibition">🖼️ 画展铭牌</button>
+          <button class="g-btn" type="button" data-bwm-st="palette">🎨 胶片色卡</button>
+          <button class="g-btn" type="button" data-bwm-st="magazine">📰 杂志封面</button>
+          <button class="g-btn" type="button" data-bwm-st="film">🎞️ 胶片齿孔</button>
+          <button class="g-btn" type="button" data-bwm-st="cinema">🎬 电影台词</button>
+          <button class="g-btn" type="button" data-bwm-st="vertical">📜 东方竖排</button>
+          <button class="g-btn" type="button" data-bwm-st="polaroid">📸 拍立得</button>
+          <button class="g-btn" type="button" data-bwm-st="leica">🔴 经典徕卡</button>
+        </div>
+        <div class="wm-opt-row">
+          <div class="wm-ratio-pills" id="batchWmRatioPills">
+            <button class="wm-ratio-btn active" type="button" data-bwm-ratio="auto">原比例</button>
+            <button class="wm-ratio-btn" type="button" data-bwm-ratio="3:4">3:4 小红书</button>
+            <button class="wm-ratio-btn" type="button" data-bwm-ratio="1:1">1:1 朋友圈</button>
+          </div>
+          <button id="runBatchWmBtn" class="g-btn accent" type="button" style="padding:6px 14px;font-size:12.5px;">🚀 开始批量生成</button>
+        </div>
+        <input id="batchWmCaptionInput" class="g-input" type="text" placeholder="统一文案（留空则优先使用每张照片各自的作品日记）" maxlength="120" style="padding:7px 10px;font-size:12.5px;" />
+        <div id="batchWmProgBox" class="hidden" style="display:flex;flex-direction:column;gap:5px;">
+          <div id="batchWmProgText" style="font-size:12px;color:var(--sub);">准备渲染...</div>
+          <div class="prog-track"><div id="batchWmProgFill" class="prog-fill"></div></div>
+        </div>
+        <div id="batchWmGrid" class="batch-wm-grid hidden"></div>
+        <div id="batchWmActions" class="hidden" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button id="batchWmShareAllBtn" class="g-btn accent hidden" type="button">📤 一键全存相册 / 分享</button>
+          <button id="batchWmDownloadAllBtn" class="g-btn" type="button">💾 逐张保存到设备</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PC 修图同步工作台（点选目录 + 缩略图预览 + 自动借原片 EXIF + 双通道实时进度） -->
+  <div id="pcSyncMask" class="modal-mask" style="z-index:124;">
+    <div class="modal-card" style="max-width:580px;">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span>🔄 电脑修图同步工作台</span>
+          <span id="pcSyncStatusPill" class="ps-status-pill">检测中...</span>
+        </div>
+        <button id="closePcSyncBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
+      </div>
+      <div class="modal-body" style="gap:10px;max-height:88dvh;padding:13px 14px;">
+        <!-- Compact 1-line summary shown after scan so photo list gets max screen space -->
+        <div id="pcSyncCollapsedBar" class="ps-collapsed-bar hidden">
+          <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <strong id="pcSyncCollapsedSrc">--</strong>
+            <span id="pcSyncCollapsedMeta" style="color:var(--sub);margin-left:6px;"></span>
+          </div>
+          <button id="pcSyncExpandCfgBtn" class="g-btn" type="button" style="padding:4px 9px;font-size:11.5px;flex-shrink:0;">⚙️ 修改目录</button>
+        </div>
+
+        <!-- Step 1: Source & Archive Configuration Cards -->
+        <div id="pcSyncConfigBox" style="display:flex;flex-direction:column;gap:9px;">
+          <div id="pcSyncBanner" style="font-size:12px;color:var(--sub);line-height:1.5;">纯只读扫描电脑文件夹，自动跳过画廊已有旧图；PS 无参成片会自动从原片目录借用同名 <code>.NEF/.JPG</code> 的真实相机参数。</div>
+
+          <!-- Inline Visual Folder Picker (shared for both Source & EXIF dir) -->
+          <div id="pcSyncDirPicker" class="ps-dir-picker hidden">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <span id="pcSyncPickerTitle" style="font-size:12px;font-weight:700;">📂 浏览电脑文件夹</span>
+              <div style="display:flex;gap:5px;">
+                <button id="pcSyncPickerUpBtn" class="g-btn" type="button" style="padding:3px 8px;font-size:11px;">← 上一级</button>
+                <button id="pcSyncPickerUseBtn" class="g-btn accent" type="button" style="padding:3px 9px;font-size:11px;">✓ 选定此目录</button>
+                <button id="pcSyncPickerCloseBtn" class="g-btn" type="button" style="padding:3px 7px;font-size:11px;">✕</button>
+              </div>
+            </div>
+            <div id="pcSyncPickerPath" style="font-size:11px;color:var(--sub);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;">--</div>
+            <div id="pcSyncPickerList" class="ps-dir-list"></div>
+          </div>
+
+          <div class="ps-card">
+            <div class="ps-card-head">
+              <span>📁 1. 电脑成片目录</span>
+              <span class="ps-card-hint">只读扫描，绝不动本地文件</span>
+            </div>
+            <div class="ps-field-row">
+              <input id="pcSyncSrcInput" class="g-input" type="text" placeholder="例如：D:\Photos\Export" style="padding:7px 10px;font-size:12.5px;" />
+              <button id="pcSyncBrowseSrcBtn" class="g-btn" type="button" style="padding:7px 10px;font-size:12px;white-space:nowrap;">📂 浏览</button>
+            </div>
+            <div id="pcSyncSugChips" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+          </div>
+
+          <div class="ps-card">
+            <div class="ps-card-head">
+              <span>🧲 2. 原片 EXIF 搜索目录</span>
+              <span class="ps-card-hint" style="color:#c084fc;">自动给无参 PNG/JPG 借参</span>
+            </div>
+            <div class="ps-field-row">
+              <input id="pcSyncExifInput" class="g-input" type="text" placeholder="例如：D:\Photos（可留空）" style="padding:7px 10px;font-size:12.5px;" />
+              <button id="pcSyncBrowseExifBtn" class="g-btn" type="button" style="padding:7px 10px;font-size:12px;white-space:nowrap;">📂 浏览</button>
+            </div>
+          </div>
+
+          <div class="ps-card">
+            <div class="ps-card-head">
+              <span>🏷️ 3. 归档影集与范围</span>
+              <span class="ps-card-hint">跨影集自动去重</span>
+            </div>
+            <input id="pcSyncAlbInput" class="g-input" type="text" placeholder="目标影集（留空存默认画廊，点下方胶囊快选）" style="padding:7px 10px;font-size:12.5px;" />
+            <div id="pcSyncAlbChips" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+            <div class="ps-toggle-row">
+              <label class="ps-toggle-pill">
+                <input id="pcSyncSubAlbChk" type="checkbox" style="accent-color:var(--leica);width:14px;height:14px;" />
+                <span>📂 按子文件夹自动分影集</span>
+              </label>
+              <label class="ps-toggle-pill">
+                <input id="pcSyncRawChk" type="checkbox" style="accent-color:var(--leica);width:14px;height:14px;" />
+                <span>🎞️ 包含 NEF/RAW 原片</span>
+              </label>
+            </div>
+          </div>
+
+          <button id="pcSyncScanBtn" class="g-btn accent" type="button" style="justify-content:center;padding:10px;font-size:13.5px;">🔍 扫描电脑新增 / 修改照片</button>
+        </div>
+
+        <!-- Step 2: Visual Diff Preview & Live 2-Channel Sync Progress -->
+        <div id="pcSyncResultBox" class="hidden" style="display:flex;flex-direction:column;gap:9px;">
+          <div id="pcSyncKpiRow" class="ps-kpi-grid">
+            <div class="ps-kpi-box">
+              <div id="pcSyncKpiNew" class="ps-kpi-val" style="color:var(--text);">0</div>
+              <div id="pcSyncKpiNewSub" class="ps-kpi-lbl">待同步</div>
+            </div>
+            <div class="ps-kpi-box">
+              <div id="pcSyncKpiBorrow" class="ps-kpi-val" style="color:#c084fc;">0</div>
+              <div class="ps-kpi-lbl">🧲 自动借参</div>
+            </div>
+            <div class="ps-kpi-box">
+              <div id="pcSyncKpiSkip" class="ps-kpi-val" style="color:var(--sub);">0</div>
+              <div class="ps-kpi-lbl">⏭️ 已跳过旧图</div>
+            </div>
+          </div>
+
+          <div id="pcSyncSummary" class="hidden" style="font-size:12px;color:var(--sub);line-height:1.5;text-align:center;padding:8px 4px;"></div>
+
+          <div id="pcSyncFilterBar" class="ps-filter-bar hidden">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;" id="pcSyncFilterPills">
+              <button class="album-pill active" type="button" data-ps-flt="all" style="padding:3px 9px;font-size:11px;">全部</button>
+              <button class="album-pill" type="button" data-ps-flt="borrow" style="padding:3px 9px;font-size:11px;">🧲 可借参</button>
+              <button class="album-pill" type="button" data-ps-flt="native" style="padding:3px 9px;font-size:11px;">✅ 自带参</button>
+              <button class="album-pill" type="button" data-ps-flt="noexif" style="padding:3px 9px;font-size:11px;">无参</button>
+            </div>
+            <button id="pcSyncToggleAllBtn" class="g-btn" type="button" style="padding:4px 9px;font-size:11px;">取消全选</button>
+          </div>
+
+          <div id="pcSyncList" class="dup-list hidden" style="max-height:42dvh;overscroll-behavior-y:contain;"></div>
+
+          <div id="pcSyncProgBox" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span id="pcSyncProgText" style="font-size:12px;color:var(--sub);">准备传输...</span>
+              <button id="pcSyncAbortBtn" class="g-btn" type="button" style="padding:3px 9px;font-size:11px;">⏹ 中止</button>
+            </div>
+            <div class="prog-track"><div id="pcSyncProgFill" class="prog-fill"></div></div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;">
+          <button id="cancelPcSyncBtn" class="g-btn" type="button">关闭</button>
+          <button id="pcSyncRunBtn" class="g-btn accent hidden" type="button">🚀 一键同步到画廊</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Before / After Interactive Comparison Slider + PC Original + HD Export Modal -->
+  <div id="compareMask" class="modal-mask" style="z-index:124;">
+    <div class="modal-card" style="max-width:720px;">
+      <div class="modal-head">
+        <span id="cmpModalTitle">⚖️ 修图前后对比（左右拖动滑杆）</span>
+        <button id="closeCompareBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
+      </div>
+      <div class="modal-body" style="padding:12px 14px;gap:10px;max-height:88dvh;">
+        <!-- Interactive Slider View -->
+        <div id="cmpInteractiveView" style="display:flex;flex-direction:column;gap:9px;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <select id="cmpPartnerSelect" class="g-select" style="flex:1;min-width:170px;padding:7px 26px 7px 10px;"></select>
+            <button id="cmpSwapBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">⇄ 互换</button>
+            <button id="cmpPickLocalBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;" title="选择手机/电脑本地照片对比（不上传）">📂 选本地图</button>
+            <input id="cmpLocalFileInput" type="file" accept="image/*" class="hidden" />
+          </div>
+          <div id="cmpPcBar" class="cmp-pc-bar">
+            <span id="cmpPcStatus" class="cmp-pc-status">🔍 正在检索电脑原片目录...</span>
+            <button id="cmpUsePcOrigBtn" class="g-btn hidden" type="button" style="padding:3px 9px;font-size:11px;flex-shrink:0;">💻 切到电脑原片</button>
+          </div>
+          <div id="cmpStage" class="cmp-stage">
+            <img id="cmpRightImg" class="cmp-img" alt="AFTER" />
+            <img id="cmpLeftImg" class="cmp-img" alt="BEFORE" style="clip-path:inset(0 50% 0 0);" />
+            <span id="cmpLeftTag" class="cmp-tag left">BEFORE · 原片</span>
+            <span id="cmpRightTag" class="cmp-tag right">AFTER · 当前</span>
+            <div id="cmpDivider" class="cmp-divider"></div>
+            <div id="cmpHandle" class="cmp-handle">◀▶</div>
+          </div>
+          <div class="cmp-foot-bar">
+            <span style="font-size:11.5px;color:var(--sub);">👆 拖动滑杆选好位置，或直接导出并排/分割对比图</span>
+            <button id="cmpOpenExportBtn" class="g-btn accent" type="button" style="padding:7px 13px;font-size:12.5px;">📸 导出对比图</button>
+          </div>
+        </div>
+
+        <!-- Export Studio View -->
+        <div id="cmpExportView" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="cmp-exp-opts">
+            <div id="cmpExpModePills" style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button class="album-pill active" type="button" data-cmp-mode="split" style="padding:4px 10px;font-size:11.5px;">✂️ 滑杆拼接</button>
+              <button class="album-pill" type="button" data-cmp-mode="side" style="padding:4px 10px;font-size:11.5px;">🪞 左右并排</button>
+              <button class="album-pill" type="button" data-cmp-mode="stack" style="padding:4px 10px;font-size:11.5px;">📐 上下拼接</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <label class="ps-toggle-pill" style="padding:4px 9px;font-size:11.5px;">
+                <input id="cmpExpLabelChk" type="checkbox" checked style="accent-color:var(--leica);width:13px;height:13px;" />
+                <span>🏷️ 前后标签</span>
+              </label>
+              <label class="ps-toggle-pill" style="padding:4px 9px;font-size:11.5px;">
+                <input id="cmpExpExifChk" type="checkbox" checked style="accent-color:var(--leica);width:13px;height:13px;" />
+                <span>📷 参数底栏</span>
+              </label>
+            </div>
+          </div>
+          <div class="cmp-exp-preview-wrap">
+            <div id="cmpExpLoading" style="font-size:12.5px;color:var(--sub);">正在合成高清对比图...</div>
+            <img id="cmpExpPreviewImg" class="hidden" alt="对比图预览" />
+          </div>
+          <div id="cmpExpMetaHint" style="font-size:11.5px;color:var(--sub);text-align:center;">👆 手机端可直接长按上方图片存到相册，或点下方按钮保存 / 分享</div>
+          <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;">
+            <button id="cmpExpBackBtn" class="g-btn" type="button" style="padding:7px 12px;font-size:12px;">← 返回调滑杆</button>
+            <div style="display:flex;gap:7px;flex-wrap:wrap;">
+              <button id="cmpExpSaveBtn" class="g-btn" type="button" style="padding:7px 12px;font-size:12.5px;">⬇️ 保存图片</button>
+              <button id="cmpExpShareBtn" class="g-btn accent hidden" type="button" style="padding:7px 14px;font-size:12.5px;">📤 存到相册 / 发朋友圈</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1969,6 +2598,8 @@
       zoom: { scale: 1, tx: 0, ty: 0, rawLoaded: false },
       theme: localStorage.getItem("gal_theme") || "dark",
       wmStyle: localStorage.getItem("gal_wm_style") || "blur",
+      wmRatio: localStorage.getItem("gal_wm_ratio") || "auto",
+      wmShowExif: localStorage.getItem("gal_wm_exif") !== "0",
       wmBlob: null,
       wmName: "photo_frame.jpg",
     };
@@ -2580,6 +3211,7 @@
       $("batchSelectAllBtn").textContent = allSel ? "取消全选" : "全选";
       $("batchDelBtn").disabled = cnt === 0;
       $("batchMoveBtn").disabled = cnt === 0;
+      $("batchWmBtn").disabled = cnt === 0;
     }
 
     function setSelectMode(on) {
@@ -4253,21 +4885,918 @@
     let wmCachedPal = null;
     let wmCachedBlur = null;
 
-    // 6 Creative Viral Photography Frame Templates (Blur Glass / 35mm Film / Cinema / Eastern Vertical / Polaroid / Classic Leica)
+    const ALL_WM_STYLES = ["blur", "hasselblad", "exhibition", "palette", "magazine", "film", "cinema", "vertical", "polaroid", "leica"];
+
+    function drawEditorialBarcode(ctx, x, y, w, h, color) {
+      ctx.save();
+      ctx.fillStyle = color;
+      const pattern = [2, 1, 1, 2, 3, 1, 1, 1, 2, 1, 2, 1, 1, 3, 1, 2, 1, 1, 2, 1, 1, 2, 1, 3, 1, 2];
+      const totalU = pattern.reduce((a, b) => a + b, 0);
+      const u = w / totalU;
+      let cx = x;
+      pattern.forEach((units, i) => {
+        if (i % 2 === 0) ctx.fillRect(cx, y, Math.max(1, units * u), h);
+        cx += units * u;
+      });
+      ctx.restore();
+    }
+
+    function applyAspectRatioCanvas(srcCanvas, style, ratio, blurCanvas) {
+      if (!ratio || ratio === "auto") return srcCanvas;
+      const targetRatio = ratio === "3:4" ? (3 / 4) : 1;
+      const sw = srcCanvas.width, sh = srcCanvas.height;
+      const curRatio = sw / sh;
+      if (Math.abs(curRatio - targetRatio) < 0.03) return srcCanvas;
+      let cw = sw, ch = sh;
+      if (curRatio > targetRatio) ch = Math.round(sw / targetRatio);
+      else cw = Math.round(sh * targetRatio);
+      const pad = Math.round(Math.min(cw, ch) * 0.04);
+      const out = document.createElement("canvas");
+      out.width = cw; out.height = ch;
+      const ctx = out.getContext("2d");
+      if (style === "blur" && blurCanvas) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(blurCanvas, -cw * 0.1, -ch * 0.1, cw * 1.2, ch * 1.2);
+        ctx.fillStyle = "rgba(8,10,16,0.48)";
+        ctx.fillRect(0, 0, cw, ch);
+      } else if (style === "hasselblad" || style === "film" || style === "cinema") {
+        ctx.fillStyle = style === "film" ? "#111113" : "#0b0b0e";
+        ctx.fillRect(0, 0, cw, ch);
+      } else if (style === "exhibition" || style === "polaroid" || style === "vertical") {
+        ctx.fillStyle = "#f3f0e8";
+        ctx.fillRect(0, 0, cw, ch);
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, cw, ch);
+      }
+      const availW = cw - pad * 2, availH = ch - pad * 2;
+      const sc = Math.min(availW / sw, availH / sh);
+      const dw = Math.round(sw * sc), dh = Math.round(sh * sc);
+      ctx.drawImage(srcCanvas, Math.round((cw - dw) / 2), Math.round((ch - dh) / 2), dw, dh);
+      return out;
+    }
+
+    // Core Reusable 10-Template Watermark Canvas Composer (Powers Single Studio + Batch Export!)
+    function composeWatermarkCanvas(img, p, style, captionTxt, opts = {}) {
+      if (!ALL_WM_STYLES.includes(style)) style = "blur";
+      const ratio = opts.ratio || "auto";
+      const showExif = opts.showExif !== false;
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const textScale = Math.min(iw, Math.round(ih * 1.12));
+      const baseDim = Math.max(iw, ih);
+      const ex = showExif ? (p.exif || {}) : {};
+      const tm = photoTimeMeta(p);
+      const camTxt = showExif ? prettyCamDisplay(p) : (p.album && p.album !== "默认画廊" ? p.album : "DARKROOM ARCHIVE");
+      const lensClean = showExif ? shortLensName(ex.lens).replace(/\s+B\d+\s*Z$/i, "").trim() : "";
+      const paramsStr = showExif ? (fmtParams(ex) || `${p.width || iw}×${p.height || ih}`) : (tm.date || "FINE ART PRINT");
+      let locBlur = opts.blurCanvas || null;
+      let locPal = opts.palette || null;
+
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      const monoFont = (sz, w = 600) => `${w} ${sz}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+      const sansFont = (sz, w = 700) => `${w} ${sz}px -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif`;
+      const serifFont = (sz, w = 400) => `${w} ${sz}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Microsoft YaHei", Georgia, serif`;
+
+      if (style === "blur") {
+        // 1. 🌫️ 弥散悬浮 (Seamless Continuous Bokeh Canvas — Zero Seams Even in 3:4 / 1:1!)
+        if (!locBlur) locBlur = createAmbientBlurCanvas(img);
+        if (!locPal) locPal = analyzeImageFast(img).palette;
+        const padX = Math.round(iw * 0.088);
+        const padTopBase = Math.round(iw * 0.088);
+        const rad = Math.round(Math.max(14, textScale * 0.022));
+
+        const capSz = Math.round(Math.max(25, textScale * 0.038));
+        const capTrack = capSz * 0.17;
+        ctx.font = serifFont(capSz, 500);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.92, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.6);
+
+        const gapAfterPhoto = Math.round(textScale * 0.058);
+        const capH = capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.042)) : 0;
+        const camBlockH = Math.round(textScale * 0.052);
+        const pillH = Math.round(Math.max(38, textScale * 0.055));
+        const pillGap = Math.round(textScale * 0.034);
+        const footSubH = Math.round(textScale * 0.042);
+        const padBotBase = Math.round(textScale * 0.068);
+        const footerContentH = gapAfterPhoto + capH + camBlockH + pillH + pillGap + footSubH;
+        const contentH = ih + footerContentH;
+
+        let cw = iw + padX * 2;
+        let ch = padTopBase + contentH + padBotBase;
+        if (ratio === "3:4" || ratio === "1:1") {
+          const targetRatio = ratio === "3:4" ? (3 / 4) : 1;
+          if (cw / ch > targetRatio) ch = Math.round(cw / targetRatio);
+          else cw = Math.round(ch * targetRatio);
+        }
+        const photoX = Math.round((cw - iw) / 2);
+        const photoY = Math.round((ch - contentH) / 2);
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(locBlur, -cw * 0.08, -ch * 0.08, cw * 1.16, ch * 1.16);
+        const vg = ctx.createRadialGradient(cw * 0.5, ch * 0.42, cw * 0.15, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.78);
+        vg.addColorStop(0, "rgba(10,12,18,0.22)");
+        vg.addColorStop(1, "rgba(6,8,14,0.62)");
+        ctx.fillStyle = vg;
+        ctx.fillRect(0, 0, cw, ch);
+
+        drawElevatedPhoto(ctx, img, photoX, photoY, iw, ih, rad, 0.52);
+        ctx.save();
+        drawRoundRectPath(ctx, photoX + 0.5, photoY + 0.5, iw - 1, ih - 1, rad);
+        ctx.strokeStyle = "rgba(255,255,255,0.24)";
+        ctx.lineWidth = Math.max(1.5, Math.round(textScale * 0.0014));
+        ctx.stroke();
+        ctx.restore();
+
+        const cx = cw / 2;
+        ctx.textBaseline = "middle";
+        let y = photoY + ih + gapAfterPhoto;
+
+        if (capLines.length) {
+          y += Math.round(capLineH * 0.42);
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.42)";
+          ctx.shadowBlur = 12;
+          ctx.fillStyle = "rgba(255,255,255,0.96)";
+          ctx.font = serifFont(capSz, 500);
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, cx, y, capTrack, "center");
+            y += capLineH;
+          });
+          ctx.restore();
+          y += Math.round(textScale * 0.02);
+        }
+
+        const camLine = [camTxt, lensClean].filter(Boolean).join("  ·  ");
+        const camSz = fitTrackedFontSize(ctx, camLine, iw * 0.94, Math.max(17, textScale * 0.0245), 11, 0.07, (sz) => sansFont(sz, 700));
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.35)";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = sansFont(camSz, 700);
+        const dotR = Math.max(4, Math.round(camSz * 0.22));
+        const camW = measureTrackedText(ctx, camLine, camSz * 0.07);
+        const groupLeft = cx - (camW + dotR * 2 + camSz * 0.45) / 2;
+        ctx.fillStyle = brandAccentColor(camTxt);
+        ctx.beginPath();
+        ctx.arc(groupLeft + dotR, y + Math.round(camBlockH * 0.35), dotR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        drawTrackedText(ctx, camLine, groupLeft + dotR * 2 + camSz * 0.45, y + Math.round(camBlockH * 0.35), camSz * 0.07, "left");
+        ctx.restore();
+        y += camBlockH + Math.round(textScale * 0.014);
+
+        const pSz = fitTrackedFontSize(ctx, paramsStr, iw * 0.84, Math.max(14, textScale * 0.0205), 11, 0.05, (sz) => monoFont(sz, 600));
+        ctx.font = monoFont(pSz, 600);
+        const pTxtW = measureTrackedText(ctx, paramsStr, pSz * 0.05);
+        const pillW = Math.min(iw * 0.94, pTxtW + Math.round(pSz * 2.5));
+        const pillX = cx - pillW / 2;
+        ctx.save();
+        drawRoundRectPath(ctx, pillX, y, pillW, pillH, pillH / 2);
+        ctx.fillStyle = "rgba(255,255,255,0.14)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.28)";
+        ctx.lineWidth = Math.max(1.2, Math.round(textScale * 0.0012));
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        drawTrackedText(ctx, paramsStr, cx, y + pillH / 2, pSz * 0.05, "center");
+        ctx.restore();
+        y += pillH + pillGap;
+
+        const whisper = [tm.date, p.location].filter(Boolean).join("  ·  ") || "DARKROOM ARCHIVE";
+        const wSz = Math.round(Math.max(13, textScale * 0.019));
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
+        ctx.font = monoFont(wSz, 500);
+        drawTrackedText(ctx, whisper, cx, y + Math.round(footSubH * 0.44), wSz * 0.08, "center");
+      } else if (style === "hasselblad") {
+        // 2. 🟠 哈苏暗黑 (Luxury Matte Obsidian Nightroom Print with Hasselblad Orange Accent)
+        const padX = Math.round(iw * 0.058);
+        const padTop = padX;
+        const capSz = Math.round(Math.max(22, textScale * 0.033));
+        const capTrack = capSz * 0.16;
+        ctx.font = serifFont(capSz, 400);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.56);
+        const capH = capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.055)) : 0;
+
+        const footerTop = Math.round(textScale * 0.055);
+        const camH = Math.round(textScale * 0.044);
+        const specH = Math.round(textScale * 0.04);
+        const subH = Math.round(textScale * 0.036);
+        const padBot = Math.round(textScale * 0.062);
+        const cw = iw + padX * 2;
+        const ch = ih + padTop + footerTop + capH + camH + specH + subH + padBot;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#0b0b0e";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, padX, padTop, iw, ih);
+        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.lineWidth = Math.max(1, Math.round(textScale * 0.0012));
+        ctx.strokeRect(padX + 0.5, padTop + 0.5, iw - 1, ih - 1);
+
+        const cx = cw / 2;
+        ctx.textBaseline = "middle";
+        let y = padTop + ih + footerTop;
+
+        if (capLines.length) {
+          ctx.fillStyle = "rgba(248,246,242,0.92)";
+          ctx.font = serifFont(capSz, 400);
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, cx, y + capLineH * 0.36, capTrack, "center");
+            y += capLineH;
+          });
+          y += Math.round(textScale * 0.022);
+          drawSoftHairline(ctx, padX + Math.round(iw * 0.18), y, Math.round(iw * 0.64), Math.max(1, Math.round(textScale * 0.001)), "rgba(255,106,0,0.45)");
+          y += Math.round(textScale * 0.033);
+        }
+
+        const camUpper = camTxt.toUpperCase();
+        const camSz = fitTrackedFontSize(ctx, camUpper, iw * 0.84, Math.max(18, textScale * 0.026), 12, 0.22, (sz) => sansFont(sz, 700));
+        ctx.font = sansFont(camSz, 700);
+        const cwTxt = measureTrackedText(ctx, camUpper, camSz * 0.22);
+        const barW = Math.max(3, Math.round(camSz * 0.14));
+        const barH = Math.round(camSz * 0.88);
+        const gapO = Math.round(camSz * 0.52);
+        const sx = cx - (barW + gapO + cwTxt) / 2;
+        ctx.fillStyle = "#ff6a00";
+        ctx.fillRect(sx, y + camH * 0.45 - barH / 2, barW, barH);
+        ctx.fillStyle = "#f4f4f6";
+        drawTrackedText(ctx, camUpper, sx + barW + gapO, y + camH * 0.45, camSz * 0.22, "left");
+        y += camH + Math.round(textScale * 0.012);
+
+        const specClean = paramsStr.replace(/\s*·\s*/g, "   ·   ");
+        const pSz = fitTrackedFontSize(ctx, specClean, iw * 0.9, Math.max(15, textScale * 0.0205), 11, 0.06, (sz) => monoFont(sz, 600));
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
+        ctx.font = monoFont(pSz, 600);
+        drawTrackedText(ctx, specClean, cx, y + specH * 0.45, pSz * 0.06, "center");
+        y += specH;
+
+        const foot = [lensClean, tm.date, p.location].filter(Boolean).join("  /  ") || "SHOT ON DARKROOM";
+        const fSz = fitTrackedFontSize(ctx, foot, iw * 0.88, Math.max(13, textScale * 0.0175), 10, 0.07, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "rgba(212,212,218,0.78)";
+        ctx.font = monoFont(fSz, 500);
+        drawTrackedText(ctx, foot, cx, y + subH * 0.54, fSz * 0.07, "center");
+      } else if (style === "exhibition") {
+        // 3. 🖼️ 画展铭牌 (Fine-Art Museum Double-Matting Passe-Partout + Wall Placard)
+        const outerPad = Math.round(iw * 0.082);
+        const innerMat = Math.round(iw * 0.022);
+        const placardZone = Math.round(Math.max(130, textScale * 0.165));
+        const cw = iw + (outerPad + innerMat) * 2;
+        const ch = ih + (outerPad + innerMat) * 2 + placardZone;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#f2efe8";
+        ctx.fillRect(0, 0, cw, ch);
+
+        const mx = outerPad, my = outerPad, mw = iw + innerMat * 2, mh = ih + innerMat * 2;
+        ctx.fillStyle = "#e5e0d4";
+        ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
+        ctx.fillStyle = "#faf8f3";
+        ctx.fillRect(mx, my, mw, mh);
+
+        const px = mx + innerMat, py = my + innerMat;
+        ctx.save();
+        ctx.shadowColor = "rgba(25,20,14,0.18)";
+        ctx.shadowBlur = Math.round(textScale * 0.016);
+        ctx.shadowOffsetY = Math.round(textScale * 0.005);
+        ctx.fillStyle = "#111";
+        ctx.fillRect(px, py, iw, ih);
+        ctx.restore();
+        ctx.drawImage(img, px, py, iw, ih);
+
+        const cardW = Math.min(Math.round(iw * 0.64), Math.round(cw * 0.56));
+        const cardH = Math.round(placardZone * 0.74);
+        const cardX = px + iw - cardW;
+        const cardY = py + ih + innerMat + Math.round((placardZone - cardH) * 0.58);
+
+        ctx.save();
+        ctx.shadowColor = "rgba(20,16,10,0.09)";
+        ctx.shadowBlur = Math.round(textScale * 0.022);
+        ctx.shadowOffsetY = Math.round(textScale * 0.008);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(cardX, cardY, cardW, cardH);
+        ctx.restore();
+        ctx.strokeStyle = "rgba(30,28,24,0.1)";
+        ctx.lineWidth = Math.max(1, Math.round(textScale * 0.001));
+        ctx.strokeRect(cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1);
+        ctx.fillStyle = "#b8292f";
+        ctx.fillRect(cardX, cardY, Math.max(3, Math.round(textScale * 0.003)), cardH);
+
+        const pPadX = Math.round(cardW * 0.068);
+        const maxCardTxt = cardW - pPadX * 2;
+        const titleTxt = captionTxt || p.location || p.title || "UNTITLED";
+        const tSz = fitTrackedFontSize(ctx, titleTxt, maxCardTxt, Math.max(18, textScale * 0.0245), 12, 0.1, (sz) => serifFont(sz, 600));
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#18181b";
+        ctx.font = serifFont(tSz, 600);
+        drawTrackedText(ctx, fitTrackedText(ctx, titleTxt, maxCardTxt, tSz * 0.1), cardX + pPadX, cardY + cardH * 0.28, tSz * 0.1, "left");
+
+        const line2 = [camTxt, lensClean].filter(Boolean).join("  ·  ");
+        const l2Sz = fitTrackedFontSize(ctx, line2, maxCardTxt, Math.max(12, textScale * 0.0155), 9.5, 0.04, (sz) => monoFont(sz, 600));
+        ctx.fillStyle = "#52525b";
+        ctx.font = monoFont(l2Sz, 600);
+        drawTrackedText(ctx, fitTrackedText(ctx, line2, maxCardTxt, l2Sz * 0.04), cardX + pPadX, cardY + cardH * 0.57, l2Sz * 0.04, "left");
+
+        const line3 = [paramsStr, tm.date].filter(Boolean).join("  ·  ");
+        const l3Sz = fitTrackedFontSize(ctx, line3, maxCardTxt, Math.max(11, textScale * 0.014), 9, 0.03, (sz) => monoFont(sz, 400));
+        ctx.fillStyle = "#8a857c";
+        ctx.font = monoFont(l3Sz, 400);
+        drawTrackedText(ctx, fitTrackedText(ctx, line3, maxCardTxt, l3Sz * 0.03), cardX + pPadX, cardY + cardH * 0.8, l3Sz * 0.03, "left");
+
+        const edSz = Math.max(12, Math.round(textScale * 0.0165));
+        ctx.fillStyle = "#6d675d";
+        ctx.font = monoFont(edSz, 600);
+        drawTrackedText(ctx, "ARCHIVAL PRINT", px, cardY + cardH * 0.36, edSz * 0.14, "left");
+        ctx.fillStyle = "#857e73";
+        ctx.font = monoFont(Math.round(edSz * 0.92), 500);
+        drawTrackedText(ctx, `ED. 01 / 01${p.location ? " · " + p.location : ""}`, px, cardY + cardH * 0.68, edSz * 0.08, "left");
+      } else if (style === "palette") {
+        // 4. 🎨 胶片色卡 (Pantone 5-Color Extracted Film Palette Print)
+        if (!locPal) locPal = analyzeImageFast(img).palette;
+        const padX = Math.round(iw * 0.052);
+        const padTop = padX;
+        const capSz = Math.round(Math.max(21, textScale * 0.031));
+        const capTrack = capSz * 0.15;
+        ctx.font = serifFont(capSz, 500);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.9, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.52);
+        const capBlockH = capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.042)) : 0;
+
+        const swGapTop = Math.round(textScale * 0.045);
+        const swH = Math.round(Math.max(46, textScale * 0.072));
+        const hexH = Math.round(textScale * 0.04);
+        const metaH = Math.round(Math.max(58, textScale * 0.078));
+        const padBot = Math.round(textScale * 0.06);
+
+        const cw = iw + padX * 2;
+        const ch = ih + padTop + swGapTop + swH + hexH + capBlockH + metaH + padBot;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#faf9f5";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, padX, padTop, iw, ih);
+
+        const colors = (locPal && locPal.length ? locPal : ["#1e293b", "#475569", "#94a3b8", "#cbd5e1", "#e2e8f0"]).slice(0, 5);
+        const gapX = Math.round(iw * 0.018);
+        const swW = (iw - gapX * (colors.length - 1)) / colors.length;
+        const swY = padTop + ih + swGapTop;
+        const swRad = Math.max(6, Math.round(textScale * 0.008));
+        const hexSz = Math.max(12, Math.round(textScale * 0.0175));
+        ctx.textBaseline = "middle";
+
+        colors.forEach((hex, idx) => {
+          const sx = padX + idx * (swW + gapX);
+          ctx.save();
+          drawRoundRectPath(ctx, sx, swY, swW, swH, swRad);
+          ctx.fillStyle = hex;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(0,0,0,0.08)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = "#52525b";
+          ctx.font = monoFont(hexSz, 600);
+          drawTrackedText(ctx, hex.toUpperCase(), sx + swW / 2, swY + swH + hexH * 0.62, hexSz * 0.06, "center");
+        });
+
+        let curY = swY + swH + hexH + Math.round(textScale * 0.02);
+        if (capLines.length) {
+          ctx.fillStyle = "#18181b";
+          ctx.font = serifFont(capSz, 500);
+          let qy = curY + Math.round(capLineH * 0.45);
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, cw / 2, qy, capTrack, "center");
+            qy += capLineH;
+          });
+          curY += capBlockH;
+        }
+
+        drawSoftHairline(ctx, padX, curY, iw, Math.max(1, Math.round(textScale * 0.001)), "rgba(24,24,27,0.12)");
+        const row1 = curY + Math.round(metaH * 0.44);
+        const row2 = curY + Math.round(metaH * 0.8);
+        const lSz = fitTrackedFontSize(ctx, camTxt, iw * 0.48, Math.max(16, textScale * 0.023), 11, 0.06, (sz) => sansFont(sz, 700));
+        ctx.fillStyle = "#18181b";
+        ctx.font = sansFont(lSz, 700);
+        drawTrackedText(ctx, camTxt, padX, row1, lSz * 0.06, "left");
+
+        const lSub = [lensClean, tm.date].filter(Boolean).join("  ·  ") || "COLOR PALETTE";
+        const lsSz = fitTrackedFontSize(ctx, lSub, iw * 0.5, Math.max(12, textScale * 0.0155), 9.5, 0.03, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "#71717a";
+        ctx.font = monoFont(lsSz, 500);
+        drawTrackedText(ctx, lSub, padX, row2, lsSz * 0.03, "left");
+
+        const rSz = fitTrackedFontSize(ctx, paramsStr, iw * 0.48, Math.max(15, textScale * 0.0205), 10.5, 0.03, (sz) => monoFont(sz, 700));
+        ctx.fillStyle = "#18181b";
+        ctx.font = monoFont(rSz, 700);
+        drawTrackedText(ctx, paramsStr, cw - padX, row1, rSz * 0.03, "right");
+
+        const rSub = p.location || "DARKROOM COLOR CARD";
+        const rsSz = fitTrackedFontSize(ctx, rSub, iw * 0.46, Math.max(11.5, textScale * 0.015), 9.5, 0.07, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "#71717a";
+        ctx.font = monoFont(rsSz, 500);
+        drawTrackedText(ctx, rSub, cw - padX, row2, rsSz * 0.07, "right");
+      } else if (style === "magazine") {
+        // 5. 📰 杂志封面 (High-Fashion Editorial Cover: Masthead + Issue Line + Vector Barcode)
+        const cw = iw, ch = ih;
+        canvas.width = cw; canvas.height = ch;
+        ctx.drawImage(img, 0, 0, cw, ch);
+
+        const topG = ctx.createLinearGradient(0, 0, 0, ch * 0.36);
+        topG.addColorStop(0, "rgba(8,8,12,0.78)");
+        topG.addColorStop(0.55, "rgba(8,8,12,0.34)");
+        topG.addColorStop(1, "rgba(8,8,12,0)");
+        ctx.fillStyle = topG;
+        ctx.fillRect(0, 0, cw, ch * 0.36);
+
+        const botG = ctx.createLinearGradient(0, ch * 0.66, 0, ch);
+        botG.addColorStop(0, "rgba(8,8,12,0)");
+        botG.addColorStop(0.5, "rgba(8,8,12,0.42)");
+        botG.addColorStop(1, "rgba(8,8,12,0.84)");
+        ctx.fillStyle = botG;
+        ctx.fillRect(0, ch * 0.66, cw, ch * 0.34);
+
+        const padX = Math.round(cw * 0.062);
+        const padTop = Math.round(textScale * 0.045);
+        ctx.textBaseline = "middle";
+
+        const mastTxt = "DARKROOM";
+        const mastSz = fitTrackedFontSize(ctx, mastTxt, cw - padX * 2, Math.round(textScale * 0.115), 34, 0.24, (sz) => `700 ${sz}px Georgia, "Times New Roman", serif`);
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.45)";
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = "rgba(255,255,255,0.97)";
+        ctx.font = `700 ${mastSz}px Georgia, "Times New Roman", serif`;
+        const mastY = padTop + Math.round(mastSz * 0.48);
+        drawTrackedText(ctx, mastTxt, cw / 2, mastY, mastSz * 0.24, "center");
+        ctx.restore();
+
+        const ruleY = mastY + Math.round(mastSz * 0.62);
+        ctx.fillStyle = "rgba(255,255,255,0.62)";
+        ctx.fillRect(padX, ruleY, cw - padX * 2, Math.max(1.5, Math.round(textScale * 0.0014)));
+        const metaTopY = ruleY + Math.round(textScale * 0.028);
+        const issSz = Math.max(13, Math.round(textScale * 0.019));
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.55)";
+        ctx.shadowBlur = 8;
+        ctx.font = monoFont(issSz, 600);
+        ctx.fillStyle = "rgba(255,255,255,0.94)";
+        const yrMo = tm.ym ? `ISSUE ${tm.ym}` : "ISSUE 2026";
+        drawTrackedText(ctx, yrMo, padX, metaTopY, issSz * 0.14, "left");
+        drawTrackedText(ctx, (p.album && p.album !== "默认画廊" ? p.album : "EDITION").toUpperCase(), cw / 2, metaTopY, issSz * 0.14, "center");
+        drawTrackedText(ctx, camTxt.toUpperCase(), cw - padX, metaTopY, issSz * 0.1, "right");
+        ctx.restore();
+
+        const padBot = Math.round(textScale * 0.055);
+        const bcW = Math.round(Math.max(96, textScale * 0.145));
+        const bcH = Math.round(bcW * 0.4);
+        const bcSz = Math.max(10, Math.round(bcW * 0.082));
+        const bcPad = Math.max(8, Math.round(bcW * 0.06));
+        const bcFootH = Math.round(bcSz * 1.75);
+        const bcX = cw - padX - bcW - bcPad;
+        const bcY = ch - padBot - bcH - bcFootH;
+
+        ctx.fillStyle = "rgba(255,255,255,0.94)";
+        drawRoundRectPath(ctx, bcX - bcPad, bcY - bcPad, bcW + bcPad * 2, bcH + bcPad + bcFootH + Math.round(bcPad * 0.4), Math.max(4, Math.round(bcPad * 0.45)));
+        ctx.fill();
+        drawEditorialBarcode(ctx, bcX, bcY, bcW, bcH, "#111114");
+        ctx.fillStyle = "#111114";
+        ctx.font = monoFont(bcSz, 700);
+        drawTrackedText(ctx, (tm.date || "2026.01.01").replace(/\./g, ""), bcX + bcW / 2, bcY + bcH + Math.round(bcFootH * 0.58), bcSz * 0.18, "center");
+
+        const maxLeftW = Math.max(160, bcX - padX - Math.round(textScale * 0.04));
+        const headline = captionTxt || p.location || "LIGHT & SHADOW";
+        const hlSz = fitTrackedFontSize(ctx, headline, maxLeftW, Math.max(24, textScale * 0.042), 16, 0.12, (sz) => serifFont(sz, 600));
+        ctx.fillStyle = "#ffffff";
+        ctx.font = serifFont(hlSz, 600);
+        const hlLines = wrapTrackedLines(ctx, headline, maxLeftW, hlSz * 0.12, 2);
+        const hlLineH = Math.round(hlSz * 1.38);
+        let ly = ch - padBot - Math.round(textScale * 0.042) - (hlLines.length - 1) * hlLineH;
+        hlLines.forEach((ln) => {
+          drawTrackedText(ctx, ln, padX, ly, hlSz * 0.12, "left");
+          ly += hlLineH;
+        });
+
+        const colophon = [paramsStr, lensClean].filter(Boolean).join("  ·  ");
+        const cSz = fitTrackedFontSize(ctx, colophon, maxLeftW, Math.max(12, textScale * 0.0175), 10, 0.05, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "rgba(255,255,255,0.78)";
+        ctx.font = monoFont(cSz, 500);
+        drawTrackedText(ctx, colophon, padX, ch - padBot - Math.round(cSz * 0.3), cSz * 0.05, "left");
+      } else if (style === "film") {
+        // 6. 🎞️ 胶片齿孔 (Authentic 35mm Kodak/Fuji Celluloid Strip with Real Sprockets & Amber Edge Codes)
+        const padSide = Math.round(iw * 0.042);
+        const sprockBand = Math.round(Math.max(48, textScale * 0.068));
+        const topCodeH = Math.round(Math.max(36, textScale * 0.048));
+        const capSz = Math.round(Math.max(22, textScale * 0.033));
+        const capTrack = capSz * 0.16;
+        ctx.font = serifFont(capSz, 500);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.52);
+        const botCodeH = Math.round(Math.max(46, textScale * 0.056)) + (capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.046)) : 0);
+
+        const cw = iw + padSide * 2;
+        const ch = sprockBand + topCodeH + ih + botCodeH + sprockBand;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#111113";
+        ctx.fillRect(0, 0, cw, ch);
+
+        const drawSprockets = (bandY) => {
+          const holeW = Math.round(textScale * 0.036);
+          const holeH = Math.round(sprockBand * 0.48);
+          const holeR = Math.round(holeH * 0.22);
+          const pitch = Math.round(holeW * 1.95);
+          const count = Math.max(6, Math.floor((cw - padSide) / pitch));
+          const totalW = (count - 1) * pitch + holeW;
+          const startX = (cw - totalW) / 2;
+          const hy = bandY + (sprockBand - holeH) / 2;
+          for (let i = 0; i < count; i++) {
+            const hx = startX + i * pitch;
+            drawRoundRectPath(ctx, hx, hy, holeW, holeH, holeR);
+            ctx.fillStyle = "#2b2b30";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255,255,255,0.08)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        };
+        drawSprockets(0);
+        drawSprockets(ch - sprockBand);
+
+        const py = sprockBand + topCodeH;
+        const gateR = Math.round(Math.max(4, textScale * 0.005));
+        ctx.save();
+        drawRoundRectPath(ctx, padSide, py, iw, ih, gateR);
+        ctx.clip();
+        ctx.drawImage(img, padSide, py, iw, ih);
+        ctx.restore();
+        ctx.strokeStyle = "rgba(255,255,255,0.1)";
+        ctx.lineWidth = 1;
+        drawRoundRectPath(ctx, padSide, py, iw, ih, gateR);
+        ctx.stroke();
+
+        const codeSz = Math.round(Math.max(13, textScale * 0.0175));
+        const amber = "#eb9334";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = amber;
+        ctx.font = monoFont(codeSz, 700);
+        const topCodeY = sprockBand + topCodeH * 0.48;
+        const frameNo = String((G.viewerIdx >= 0 ? G.viewerIdx + 1 : 24)).padStart(2, "0");
+        drawTrackedText(ctx, `▶ ${frameNo}A   ${camTxt.toUpperCase()}`, padSide + 4, topCodeY, codeSz * 0.07, "left");
+        const topRightTxt = [tm.date, "35MM"].filter(Boolean).join("  ·  ");
+        drawTrackedText(ctx, topRightTxt, cw - padSide - 4, topCodeY, codeSz * 0.07, "right");
+
+        let by = py + ih;
+        if (capLines.length) {
+          by += Math.round(textScale * 0.044);
+          ctx.fillStyle = "#f2ede4";
+          ctx.font = serifFont(capSz, 500);
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, cw / 2, by + Math.round(capLineH * 0.4), capTrack, "center");
+            by += capLineH;
+          });
+        }
+        const botSpecY = ch - sprockBand - Math.round(textScale * 0.028);
+        const filmSpec = [paramsStr, lensClean, p.location].filter(Boolean).join("   ·   ");
+        const fsSz = fitTrackedFontSize(ctx, filmSpec, iw * 0.96, codeSz, 10, 0.07, (sz) => monoFont(sz, 700));
+        ctx.fillStyle = amber;
+        ctx.font = monoFont(fsSz, 700);
+        drawTrackedText(ctx, filmSpec, cw / 2, botSpecY, fsSz * 0.07, "center");
+      } else if (style === "cinema") {
+        // 7. 🎬 电影台词 (Widescreen Theater Letterbox + Warm Movie Subtitles)
+        const sidePad = Math.round(iw * 0.028);
+        const topBarH = Math.round(Math.max(66, textScale * 0.088));
+        const capSz = Math.round(Math.max(24, textScale * 0.036));
+        const capTrack = capSz * 0.14;
+        ctx.font = serifFont(capSz, 500);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.5);
+        const botBarH = Math.round(Math.max(115, textScale * 0.145)) + (capLines.length > 1 ? capLineH : 0);
+
+        const cw = iw + sidePad * 2;
+        const ch = topBarH + ih + botBarH;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#08080a";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, sidePad, topBarH, iw, ih);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.09)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sidePad, topBarH, iw, ih);
+
+        const cx = cw / 2;
+        ctx.textBaseline = "middle";
+
+        const topCredit = [camTxt.toUpperCase(), paramsStr.toUpperCase(), tm.date].filter(Boolean).join("   ·   ");
+        const tcSz = fitTrackedFontSize(ctx, topCredit, iw * 0.92, Math.max(13, textScale * 0.0175), 10, 0.1, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "rgba(255,255,255,0.72)";
+        ctx.font = monoFont(tcSz, 500);
+        drawTrackedText(ctx, topCredit, cx, topBarH * 0.52, tcSz * 0.1, "center");
+
+        const botCenterY = topBarH + ih + botBarH * 0.44;
+        if (capLines.length) {
+          ctx.fillStyle = "#f8e7bc";
+          ctx.font = serifFont(capSz, 500);
+          let sy = botCenterY - ((capLines.length - 1) * capLineH) / 2 - Math.round(textScale * 0.014);
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, cx, sy, capTrack, "center");
+            sy += capLineH;
+          });
+        } else {
+          const fallbackSub = p.location ? `—  ${p.location}  —` : camTxt;
+          ctx.fillStyle = "#f8e7bc";
+          ctx.font = serifFont(capSz, 500);
+          drawTrackedText(ctx, fallbackSub, cx, botCenterY - Math.round(textScale * 0.012), capSz * 0.16, "center");
+        }
+
+        const subWhisper = [p.location, lensClean, tm.date].filter(Boolean).join("   ·   ") || "DARKROOM CINEMA";
+        const swSz = fitTrackedFontSize(ctx, subWhisper, iw * 0.9, Math.max(13, textScale * 0.017), 10, 0.09, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "rgba(255,255,255,0.62)";
+        ctx.font = monoFont(swSz, 500);
+        drawTrackedText(ctx, subWhisper, cx, ch - Math.round(botBarH * 0.2), swSz * 0.09, "center");
+      } else if (style === "vertical") {
+        // 8. 📜 东方竖排 (Xuan Rice-Paper Canvas + Vertical Chinese Poetry + Vermilion Red Seal Stamp)
+        const padOuter = Math.round(iw * 0.052);
+        const rightColW = Math.round(Math.max(170, textScale * 0.24));
+        const botBarH = Math.round(Math.max(66, textScale * 0.082));
+        const cw = padOuter + iw + rightColW + padOuter;
+        const ch = padOuter + ih + botBarH + padOuter;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#f5f1e8";
+        ctx.fillRect(0, 0, cw, ch);
+
+        ctx.save();
+        ctx.shadowColor = "rgba(35,30,22,0.12)";
+        ctx.shadowBlur = Math.round(baseDim * 0.014);
+        ctx.shadowOffsetY = Math.round(baseDim * 0.005);
+        ctx.drawImage(img, padOuter, padOuter, iw, ih);
+        ctx.restore();
+        ctx.strokeStyle = "rgba(35,30,22,0.16)";
+        ctx.lineWidth = Math.max(1.2, Math.round(baseDim * 0.0009));
+        ctx.strokeRect(padOuter, padOuter, iw, ih);
+
+        const colCenterX = padOuter + iw + rightColW * 0.52;
+        const vText = captionTxt || p.location || "光影留痕";
+        const vChars = Array.from(vText);
+        const maxCharsPerCol = Math.max(8, Math.min(14, Math.floor((ih * 0.68) / Math.max(24, textScale * 0.044))));
+        const cols = [];
+        for (let i = 0; i < vChars.length && cols.length < 2; i += maxCharsPerCol) {
+          cols.push(vChars.slice(i, i + maxCharsPerCol));
+        }
+        const vSz = Math.round(Math.max(22, Math.min(rightColW * 0.28, (ih * 0.64) / Math.max(7, cols[0].length * 1.28))));
+        const vStep = Math.round(vSz * 1.38);
+        const colGap = Math.round(vSz * 1.55);
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#1f1d1a";
+        ctx.font = serifFont(vSz, 500);
+
+        const startTopY = padOuter + Math.round(ih * 0.14);
+        let lastColX = colCenterX;
+        let lastCharY = startTopY;
+        cols.forEach((colChars, cIdx) => {
+          const xOff = cols.length === 2 ? (cIdx === 0 ? colGap * 0.5 : -colGap * 0.5) : 0;
+          const cx = colCenterX + xOff;
+          let cy = startTopY;
+          colChars.forEach((ch) => {
+            ctx.fillText(ch, cx, cy);
+            cy += vStep;
+          });
+          lastColX = cx;
+          lastCharY = cy;
+        });
+
+        const sealChars = extractSealChars(p.location, captionTxt);
+        const sealW = Math.round(Math.max(26, vSz * 1.05));
+        const sealH = Math.round(sealW * 1.48);
+        const sealX = lastColX - sealW / 2;
+        const sealY = Math.min(padOuter + ih - sealH - 8, lastCharY + Math.round(vSz * 0.35));
+        ctx.save();
+        drawRoundRectPath(ctx, sealX, sealY, sealW, sealH, Math.round(sealW * 0.14));
+        ctx.fillStyle = "#c42b23";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,248,240,0.45)";
+        ctx.lineWidth = Math.max(1.2, Math.round(sealW * 0.045));
+        drawRoundRectPath(ctx, sealX + 3, sealY + 3, sealW - 6, sealH - 6, Math.round(sealW * 0.08));
+        ctx.stroke();
+        ctx.fillStyle = "#faf6ef";
+        ctx.font = serifFont(Math.round(sealW * 0.52), 700);
+        ctx.fillText(sealChars[0], lastColX, sealY + sealH * 0.31);
+        ctx.fillText(sealChars[1], lastColX, sealY + sealH * 0.71);
+        ctx.restore();
+
+        if (tm.date) {
+          const dtSz = Math.round(Math.max(11, textScale * 0.0155));
+          ctx.save();
+          ctx.translate(cw - padOuter * 0.75, padOuter + Math.round(ih * 0.06));
+          ctx.rotate(Math.PI / 2);
+          ctx.fillStyle = "#918a7e";
+          ctx.font = monoFont(dtSz, 500);
+          drawTrackedText(ctx, tm.date, 0, 0, dtSz * 0.12, "left");
+          ctx.restore();
+        }
+
+        const barY = padOuter + ih + botBarH * 0.56;
+        const fullSpec = [camTxt, lensClean, paramsStr].filter(Boolean).join("  ·  ");
+        const fsSz = fitTrackedFontSize(ctx, fullSpec, iw * 0.98, Math.max(14, textScale * 0.02), 10, 0.04, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "#575148";
+        ctx.font = monoFont(fsSz, 500);
+        drawTrackedText(ctx, fullSpec, padOuter, barY, fsSz * 0.04, "left");
+      } else if (style === "polaroid") {
+        // 9. 📸 拍立得 (Floating 3D Instant Polaroid Card over Soft Pastel Ambient Backdrop)
+        if (!locBlur) locBlur = createAmbientBlurCanvas(img);
+        if (!locPal) locPal = analyzeImageFast(img).palette;
+        const outerPad = Math.round(iw * 0.085);
+        const cardPad = Math.round(iw * 0.048);
+        const capSz = Math.round(Math.max(24, textScale * 0.036));
+        const capTrack = capSz * 0.14;
+        ctx.font = serifFont(capSz, 500);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.9, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.52);
+
+        const chinH = Math.round(Math.max(185, textScale * 0.245)) + (capLines.length > 1 ? capLineH : 0);
+        const cardW = iw + cardPad * 2;
+        const cardH = ih + cardPad + chinH;
+        const cw = cardW + outerPad * 2;
+        const ch = cardH + outerPad * 2;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(locBlur, -cw * 0.08, -ch * 0.08, cw * 1.16, ch * 1.16);
+        ctx.fillStyle = "rgba(246,244,239,0.74)";
+        ctx.fillRect(0, 0, cw, ch);
+
+        ctx.save();
+        ctx.shadowColor = "rgba(24,20,16,0.22)";
+        ctx.shadowBlur = Math.round(textScale * 0.06);
+        ctx.shadowOffsetY = Math.round(textScale * 0.025);
+        drawRoundRectPath(ctx, outerPad, outerPad, cardW, cardH, Math.round(textScale * 0.012));
+        ctx.fillStyle = "#fdfcf9";
+        ctx.fill();
+        ctx.restore();
+
+        const px = outerPad + cardPad;
+        const py = outerPad + cardPad;
+        ctx.drawImage(img, px, py, iw, ih);
+        ctx.strokeStyle = "rgba(20,20,20,0.1)";
+        ctx.lineWidth = Math.max(1.2, Math.round(baseDim * 0.001));
+        ctx.strokeRect(px, py, iw, ih);
+
+        const cx = cw / 2;
+        ctx.textBaseline = "middle";
+        let y = py + ih + Math.round(chinH * 0.28);
+
+        const noteLines = capLines.length ? capLines : [p.location || camTxt];
+        ctx.fillStyle = "#262421";
+        ctx.font = serifFont(capSz, 500);
+        noteLines.forEach((ln) => {
+          drawTrackedText(ctx, ln, cx, y, capTrack, "center");
+          y += capLineH;
+        });
+
+        const dotR = Math.round(Math.max(6, textScale * 0.0095));
+        const dotGap = Math.round(dotR * 1.6);
+        const dotY = py + ih + chinH - Math.round(chinH * 0.34);
+        const dotsW = locPal.length * (dotR * 2) + (locPal.length - 1) * dotGap;
+        let dx = cx - dotsW / 2 + dotR;
+        locPal.forEach((hex) => {
+          ctx.fillStyle = hex;
+          ctx.beginPath();
+          ctx.arc(dx, dotY, dotR, 0, Math.PI * 2);
+          ctx.fill();
+          dx += dotR * 2 + dotGap;
+        });
+
+        const stamp = [camTxt, paramsStr, tm.date, p.location].filter(Boolean).join("  ·  ");
+        const stSz = fitTrackedFontSize(ctx, stamp, iw * 0.94, Math.max(13, textScale * 0.0185), 10, 0.04, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "#6b665e";
+        ctx.font = monoFont(stSz, 500);
+        drawTrackedText(ctx, stamp, cx, py + ih + chinH - Math.round(chinH * 0.14), stSz * 0.04, "center");
+      } else {
+        // 10. 🔴 经典徕卡 (Refined Swiss Minimalist Brand Print)
+        const padX = Math.round(iw * 0.048);
+        const padTop = padX;
+
+        const capSz = Math.round(Math.max(22, textScale * 0.034));
+        const capTrack = capSz * 0.16;
+        ctx.font = serifFont(capSz, 500);
+        const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
+        const capLineH = Math.round(capSz * 1.58);
+        const capTopGap = capLines.length ? Math.round(textScale * 0.056) : 0;
+        const capBotGap = capLines.length ? Math.round(textScale * 0.044) : 0;
+        const capBlockH = capLines.length ? (capTopGap + capLines.length * capLineH + capBotGap) : 0;
+
+        const barTopPad = Math.round(textScale * (capLines.length ? 0.038 : 0.046));
+        const barInnerH = Math.round(Math.max(54, textScale * 0.068));
+        const barBotPad = Math.round(textScale * 0.048);
+        const footerH = capBlockH + barTopPad + barInnerH + barBotPad;
+        const cw = iw + padX * 2;
+        const ch = ih + padTop + footerH;
+        canvas.width = cw; canvas.height = ch;
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, padX, padTop, iw, ih);
+
+        let curY = padTop + ih;
+        if (capLines.length) {
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#1c1c1e";
+          ctx.font = serifFont(capSz, 500);
+          let qy = curY + capTopGap + Math.round(capLineH * 0.46);
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, cw / 2, qy, capTrack, "center");
+            qy += capLineH;
+          });
+          curY += capBlockH;
+          drawSoftHairline(
+            ctx,
+            padX + Math.round(iw * 0.06),
+            curY,
+            Math.round(iw * 0.88),
+            Math.max(1, Math.round(textScale * 0.0011)),
+            "rgba(20,20,24,0.12)"
+          );
+        }
+
+        const cy = curY + barTopPad + barInnerH * 0.5;
+        const rightX = cw - padX;
+        const maxRightW = iw * 0.52;
+        const paramSz = fitTrackedFontSize(ctx, paramsStr, maxRightW, Math.max(16, textScale * 0.0235), 11, 0.025, (sz) => monoFont(sz, 700));
+        const rightSub = p.location ? p.location : "DARKROOM ARCHIVE";
+        const rightSubTrack = p.location ? 0.1 : 0.08;
+        const rightSubSz = fitTrackedFontSize(ctx, rightSub, maxRightW, Math.max(12, Math.round(paramSz * 0.66)), 10, rightSubTrack, (sz) => (p.location ? serifFont(sz, 500) : monoFont(sz, 500)));
+
+        ctx.textBaseline = "middle";
+        ctx.font = monoFont(paramSz, 700);
+        const wParam = measureTrackedText(ctx, paramsStr, paramSz * 0.025);
+        ctx.font = p.location ? serifFont(rightSubSz, 500) : monoFont(rightSubSz, 500);
+        const wSub = measureTrackedText(ctx, rightSub, rightSubSz * rightSubTrack);
+        const pWidth = Math.max(wParam, wSub);
+
+        const barGap = Math.round(Math.max(14, paramSz * 0.68));
+        const barW = Math.max(2.5, Math.round(paramSz * 0.11));
+        const barX = rightX - pWidth - barGap;
+        const maxLeftW = Math.max(110, barX - padX - barGap);
+        const row1Y = cy - Math.round(barInnerH * 0.24);
+        const row2Y = cy + Math.round(barInnerH * 0.28);
+
+        ctx.fillStyle = "#18181b";
+        ctx.font = monoFont(paramSz, 700);
+        drawTrackedText(ctx, paramsStr, rightX, row1Y, paramSz * 0.025, "right");
+
+        ctx.fillStyle = "#6e6e73";
+        ctx.font = p.location ? serifFont(rightSubSz, 500) : monoFont(rightSubSz, 500);
+        drawTrackedText(ctx, rightSub, rightX, row2Y, rightSubSz * rightSubTrack, "right");
+
+        ctx.fillStyle = "#e20613";
+        ctx.fillRect(barX, row1Y - Math.round(paramSz * 0.42), barW, (row2Y - row1Y) + Math.round(paramSz * 0.86));
+
+        const dotR = Math.max(4, Math.round(paramSz * 0.25));
+        const titleOffset = dotR * 2 + Math.round(paramSz * 0.42);
+        const titleSz = fitTrackedFontSize(ctx, camTxt, maxLeftW - titleOffset, Math.max(18, textScale * 0.027), 12, 0.05, (sz) => sansFont(sz, 700));
+
+        ctx.fillStyle = "#e20613";
+        ctx.beginPath();
+        ctx.arc(padX + dotR, row1Y, dotR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#141416";
+        ctx.font = sansFont(titleSz, 700);
+        drawTrackedText(ctx, fitTrackedText(ctx, camTxt, maxLeftW - titleOffset, titleSz * 0.05), padX + titleOffset, row1Y, titleSz * 0.05, "left");
+
+        const leftSub = [lensClean, tm.date].filter(Boolean).join("  ·  ") || p.title || "";
+        const leftSubSz = fitTrackedFontSize(ctx, leftSub, maxLeftW, Math.max(12, Math.round(titleSz * 0.58)), 10, 0.02, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "#6e6e73";
+        ctx.font = monoFont(leftSubSz, 500);
+        drawTrackedText(ctx, fitTrackedText(ctx, leftSub, maxLeftW, leftSubSz * 0.02), padX, row2Y, leftSubSz * 0.02, "left");
+      }
+
+      const finalCanvas = style === "blur" ? canvas : applyAspectRatioCanvas(canvas, style, ratio, locBlur);
+      return { canvas: finalCanvas, blurCanvas: locBlur, palette: locPal };
+    }
+
     async function renderWatermarkFrame(style) {
       const p = G.filtered[G.viewerIdx];
       if (!p) return;
-      const validStyles = ["blur", "film", "cinema", "vertical", "polaroid", "leica"];
-      if (!validStyles.includes(style)) style = "blur";
+      if (!ALL_WM_STYLES.includes(style)) style = "blur";
       G.wmStyle = style;
       localStorage.setItem("gal_wm_style", style);
-      const btnMap = {
-        blur: "wmBlurBtn", film: "wmFilmBtn", cinema: "wmCinemaBtn",
-        vertical: "wmVerticalBtn", polaroid: "wmPolaroidBtn", leica: "wmLeicaBtn",
-      };
-      Object.entries(btnMap).forEach(([k, id]) => {
-        if ($(id)) $(id).className = style === k ? "g-btn accent" : "g-btn";
+      $("wmStyleStrip").querySelectorAll("[data-wm-st]").forEach((b) => {
+        b.className = b.getAttribute("data-wm-st") === style ? "g-btn accent" : "g-btn";
       });
+      $("wmRatioPills").querySelectorAll("[data-wm-ratio]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-wm-ratio") === G.wmRatio);
+      });
+      $("wmShowExifChk").checked = G.wmShowExif;
 
       const imgKey = `${p.rel}|${p.mtime || 0}|${p.size || 0}`;
       const needLoad = !(wmCachedImg && wmCachedKey === imgKey && wmCachedImg.complete && wmCachedImg.naturalWidth);
@@ -4288,547 +5817,16 @@
           wmCachedPal = null;
           wmCachedBlur = null;
         }
-        const iw = img.naturalWidth, ih = img.naturalHeight;
-        const textScale = Math.min(iw, Math.round(ih * 1.12));
-        const baseDim = Math.max(iw, ih);
-        const ex = p.exif || {};
-        const tm = photoTimeMeta(p);
-        const camTxt = prettyCamDisplay(p);
-        const lensClean = shortLensName(ex.lens).replace(/\s+B\d+\s*Z$/i, "").trim();
-        const paramsStr = fmtParams(ex) || `${p.width || iw}×${p.height || ih}`;
         const captionTxt = $("wmCaptionInput").value.trim();
-
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        const monoFont = (sz, w = 600) => `${w} ${sz}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-        const sansFont = (sz, w = 700) => `${w} ${sz}px -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif`;
-        const serifFont = (sz, w = 400) => `${w} ${sz}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Microsoft YaHei", Georgia, serif`;
-
-        if (style === "blur") {
-          // 1. 🌫️ 弥散悬浮 (Xiaohongshu Viral Floating Blurred Glass Frame)
-          if (!wmCachedBlur) wmCachedBlur = createAmbientBlurCanvas(img);
-          if (!wmCachedPal) wmCachedPal = analyzeImageFast(img).palette;
-          const padX = Math.round(iw * 0.088);
-          const padTop = Math.round(iw * 0.088);
-          const rad = Math.round(Math.max(14, textScale * 0.022));
-
-          const capSz = Math.round(Math.max(25, textScale * 0.038));
-          const capTrack = capSz * 0.17;
-          ctx.font = serifFont(capSz, 500);
-          const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.92, capTrack, 2) : [];
-          const capLineH = Math.round(capSz * 1.6);
-
-          const gapAfterPhoto = Math.round(textScale * 0.058);
-          const capH = capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.042)) : 0;
-          const camBlockH = Math.round(textScale * 0.052);
-          const pillH = Math.round(Math.max(38, textScale * 0.055));
-          const pillGap = Math.round(textScale * 0.034);
-          const footSubH = Math.round(textScale * 0.042);
-          const padBot = Math.round(textScale * 0.068);
-          const footerH = gapAfterPhoto + capH + camBlockH + pillH + pillGap + footSubH + padBot;
-
-          const cw = iw + padX * 2;
-          const ch = ih + padTop + footerH;
-          canvas.width = cw; canvas.height = ch;
-
-          // Draw silky blurred ambient backdrop (overscaled slightly for smooth edge bloom)
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = "high";
-          ctx.drawImage(wmCachedBlur, -cw * 0.08, -ch * 0.08, cw * 1.16, ch * 1.16);
-          // Rich dark scrim + subtle vignette for luxury contrast
-          const vg = ctx.createRadialGradient(cw * 0.5, ch * 0.42, cw * 0.15, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.78);
-          vg.addColorStop(0, "rgba(10,12,18,0.22)");
-          vg.addColorStop(1, "rgba(6,8,14,0.62)");
-          ctx.fillStyle = vg;
-          ctx.fillRect(0, 0, cw, ch);
-
-          // Floating rounded photo with soft 3D shadow + delicate specular rim
-          drawElevatedPhoto(ctx, img, padX, padTop, iw, ih, rad, 0.52);
-          ctx.save();
-          drawRoundRectPath(ctx, padX + 0.5, padTop + 0.5, iw - 1, ih - 1, rad);
-          ctx.strokeStyle = "rgba(255,255,255,0.22)";
-          ctx.lineWidth = Math.max(1.5, Math.round(textScale * 0.0014));
-          ctx.stroke();
-          ctx.restore();
-
-          const cx = cw / 2;
-          ctx.textBaseline = "middle";
-          let y = padTop + ih + gapAfterPhoto;
-
-          // Poetic luminous quote
-          if (capLines.length) {
-            y += Math.round(capLineH * 0.42);
-            ctx.save();
-            ctx.shadowColor = "rgba(0,0,0,0.42)";
-            ctx.shadowBlur = 12;
-            ctx.fillStyle = "rgba(255,255,255,0.96)";
-            ctx.font = serifFont(capSz, 500);
-            capLines.forEach((ln) => {
-              drawTrackedText(ctx, ln, cx, y, capTrack, "center");
-              y += capLineH;
-            });
-            ctx.restore();
-            y += Math.round(textScale * 0.02);
-          }
-
-          // Camera brand + lens line
-          const camLine = [camTxt, lensClean].filter(Boolean).join("  ·  ");
-          const camSz = fitTrackedFontSize(ctx, camLine, iw * 0.94, Math.max(17, textScale * 0.0245), 11, 0.07, (sz) => sansFont(sz, 700));
-          ctx.save();
-          ctx.shadowColor = "rgba(0,0,0,0.35)";
-          ctx.shadowBlur = 8;
-          ctx.fillStyle = "#ffffff";
-          ctx.font = sansFont(camSz, 700);
-          const dotR = Math.max(4, Math.round(camSz * 0.22));
-          const camW = measureTrackedText(ctx, camLine, camSz * 0.07);
-          const groupLeft = cx - (camW + dotR * 2 + camSz * 0.45) / 2;
-          ctx.fillStyle = brandAccentColor(camTxt);
-          ctx.beginPath();
-          ctx.arc(groupLeft + dotR, y + Math.round(camBlockH * 0.35), dotR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "rgba(255,255,255,0.95)";
-          drawTrackedText(ctx, camLine, groupLeft + dotR * 2 + camSz * 0.45, y + Math.round(camBlockH * 0.35), camSz * 0.07, "left");
-          ctx.restore();
-          y += camBlockH + Math.round(textScale * 0.014);
-
-          // Frosted Glass EXIF Pill Capsule
-          const pSz = fitTrackedFontSize(ctx, paramsStr, iw * 0.84, Math.max(14, textScale * 0.0205), 11, 0.05, (sz) => monoFont(sz, 600));
-          ctx.font = monoFont(pSz, 600);
-          const pTxtW = measureTrackedText(ctx, paramsStr, pSz * 0.05);
-          const pillW = Math.min(iw * 0.94, pTxtW + Math.round(pSz * 2.5));
-          const pillX = cx - pillW / 2;
-          ctx.save();
-          drawRoundRectPath(ctx, pillX, y, pillW, pillH, pillH / 2);
-          ctx.fillStyle = "rgba(255,255,255,0.14)";
-          ctx.fill();
-          ctx.strokeStyle = "rgba(255,255,255,0.28)";
-          ctx.lineWidth = Math.max(1.2, Math.round(textScale * 0.0012));
-          ctx.stroke();
-          ctx.fillStyle = "rgba(255,255,255,0.95)";
-          drawTrackedText(ctx, paramsStr, cx, y + pillH / 2, pSz * 0.05, "center");
-          ctx.restore();
-          y += pillH + pillGap;
-
-          // Subtle bottom whisper: date + location
-          const whisper = [tm.date, p.location].filter(Boolean).join("  ·  ") || "DARKROOM ARCHIVE";
-          const wSz = Math.round(Math.max(13, textScale * 0.019));
-          ctx.fillStyle = "rgba(255,255,255,0.82)";
-          ctx.font = monoFont(wSz, 500);
-          drawTrackedText(ctx, whisper, cx, y + Math.round(footSubH * 0.44), wSz * 0.08, "center");
-        } else if (style === "film") {
-          // 2. 🎞️ 胶片齿孔 (Authentic 35mm Kodak/Fuji Celluloid Strip with Real Sprockets & Amber Edge Codes)
-          const padSide = Math.round(iw * 0.042);
-          const sprockBand = Math.round(Math.max(48, textScale * 0.068));
-          const topCodeH = Math.round(Math.max(36, textScale * 0.048));
-          const capSz = Math.round(Math.max(22, textScale * 0.033));
-          const capTrack = capSz * 0.16;
-          ctx.font = serifFont(capSz, 500);
-          const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
-          const capLineH = Math.round(capSz * 1.52);
-          const botCodeH = Math.round(Math.max(46, textScale * 0.056)) + (capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.046)) : 0);
-
-          const cw = iw + padSide * 2;
-          const ch = sprockBand + topCodeH + ih + botCodeH + sprockBand;
-          canvas.width = cw; canvas.height = ch;
-
-          // Matte dark film celluloid base
-          ctx.fillStyle = "#111113";
-          ctx.fillRect(0, 0, cw, ch);
-
-          // Punch authentic 35mm rounded sprocket holes top & bottom
-          const drawSprockets = (bandY) => {
-            const holeW = Math.round(textScale * 0.036);
-            const holeH = Math.round(sprockBand * 0.48);
-            const holeR = Math.round(holeH * 0.22);
-            const pitch = Math.round(holeW * 1.95);
-            const count = Math.max(6, Math.floor((cw - padSide) / pitch));
-            const totalW = (count - 1) * pitch + holeW;
-            const startX = (cw - totalW) / 2;
-            const hy = bandY + (sprockBand - holeH) / 2;
-            for (let i = 0; i < count; i++) {
-              const hx = startX + i * pitch;
-              drawRoundRectPath(ctx, hx, hy, holeW, holeH, holeR);
-              ctx.fillStyle = "#2b2b30";
-              ctx.fill();
-              ctx.strokeStyle = "rgba(255,255,255,0.08)";
-              ctx.lineWidth = 1;
-              ctx.stroke();
-            }
-          };
-          drawSprockets(0);
-          drawSprockets(ch - sprockBand);
-
-          // Draw photo inside slightly soft film gate
-          const py = sprockBand + topCodeH;
-          const gateR = Math.round(Math.max(4, textScale * 0.005));
-          ctx.save();
-          drawRoundRectPath(ctx, padSide, py, iw, ih, gateR);
-          ctx.clip();
-          ctx.drawImage(img, padSide, py, iw, ih);
-          ctx.restore();
-          ctx.strokeStyle = "rgba(255,255,255,0.1)";
-          ctx.lineWidth = 1;
-          drawRoundRectPath(ctx, padSide, py, iw, ih, gateR);
-          ctx.stroke();
-
-          // Authentic glowing amber Kodak/Fuji film edge markings on TOP rebate
-          const codeSz = Math.round(Math.max(13, textScale * 0.0175));
-          const amber = "#eb9334";
-          ctx.textBaseline = "middle";
-          ctx.fillStyle = amber;
-          ctx.font = monoFont(codeSz, 700);
-          const topCodeY = sprockBand + topCodeH * 0.48;
-          const frameNo = String((G.viewerIdx >= 0 ? G.viewerIdx + 1 : 24)).padStart(2, "0");
-          drawTrackedText(ctx, `▶ ${frameNo}A   ${camTxt.toUpperCase()}`, padSide + 4, topCodeY, codeSz * 0.07, "left");
-          const topRightTxt = [tm.date, "35MM"].filter(Boolean).join("  ·  ");
-          drawTrackedText(ctx, topRightTxt, cw - padSide - 4, topCodeY, codeSz * 0.07, "right");
-
-          // Bottom rebate: poetic warm-cream caption (if present) + glowing amber optical spec strip
-          let by = py + ih;
-          if (capLines.length) {
-            by += Math.round(textScale * 0.044);
-            ctx.fillStyle = "#f2ede4";
-            ctx.font = serifFont(capSz, 500);
-            capLines.forEach((ln) => {
-              drawTrackedText(ctx, ln, cw / 2, by + Math.round(capLineH * 0.4), capTrack, "center");
-              by += capLineH;
-            });
-          }
-          const botSpecY = ch - sprockBand - Math.round(textScale * 0.028);
-          const filmSpec = [paramsStr, lensClean, p.location].filter(Boolean).join("   ·   ");
-          const fsSz = fitTrackedFontSize(ctx, filmSpec, iw * 0.96, codeSz, 10, 0.07, (sz) => monoFont(sz, 700));
-          ctx.fillStyle = amber;
-          ctx.font = monoFont(fsSz, 700);
-          drawTrackedText(ctx, filmSpec, cw / 2, botSpecY, fsSz * 0.07, "center");
-        } else if (style === "cinema") {
-          // 3. 🎬 电影台词 (Widescreen Theater Letterbox + Warm Movie Subtitles)
-          const sidePad = Math.round(iw * 0.028);
-          const topBarH = Math.round(Math.max(66, textScale * 0.088));
-          const capSz = Math.round(Math.max(24, textScale * 0.036));
-          const capTrack = capSz * 0.14;
-          ctx.font = serifFont(capSz, 500);
-          const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
-          const capLineH = Math.round(capSz * 1.5);
-          const botBarH = Math.round(Math.max(115, textScale * 0.145)) + (capLines.length > 1 ? capLineH : 0);
-
-          const cw = iw + sidePad * 2;
-          const ch = topBarH + ih + botBarH;
-          canvas.width = cw; canvas.height = ch;
-
-          ctx.fillStyle = "#08080a";
-          ctx.fillRect(0, 0, cw, ch);
-          ctx.drawImage(img, sidePad, topBarH, iw, ih);
-
-          // Delicate theater matte border around image
-          ctx.strokeStyle = "rgba(255,255,255,0.09)";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(sidePad, topBarH, iw, ih);
-
-          const cx = cw / 2;
-          ctx.textBaseline = "middle";
-
-          // Top bar: minimalist cinema credit
-          const topCredit = [camTxt.toUpperCase(), paramsStr.toUpperCase(), tm.date].filter(Boolean).join("   ·   ");
-          const tcSz = fitTrackedFontSize(ctx, topCredit, iw * 0.92, Math.max(13, textScale * 0.0175), 10, 0.1, (sz) => monoFont(sz, 500));
-          ctx.fillStyle = "rgba(255,255,255,0.72)";
-          ctx.font = monoFont(tcSz, 500);
-          drawTrackedText(ctx, topCredit, cx, topBarH * 0.52, tcSz * 0.1, "center");
-
-          // Bottom bar: iconic warm movie subtitle + delicate director whisper
-          const botCenterY = topBarH + ih + botBarH * 0.44;
-          if (capLines.length) {
-            ctx.fillStyle = "#f8e7bc";
-            ctx.font = serifFont(capSz, 500);
-            let sy = botCenterY - ((capLines.length - 1) * capLineH) / 2 - Math.round(textScale * 0.014);
-            capLines.forEach((ln) => {
-              drawTrackedText(ctx, ln, cx, sy, capTrack, "center");
-              sy += capLineH;
-            });
-          } else {
-            const fallbackSub = p.location ? `—  ${p.location}  —` : camTxt;
-            ctx.fillStyle = "#f8e7bc";
-            ctx.font = serifFont(capSz, 500);
-            drawTrackedText(ctx, fallbackSub, cx, botCenterY - Math.round(textScale * 0.012), capSz * 0.16, "center");
-          }
-
-          const subWhisper = [p.location, lensClean, tm.date].filter(Boolean).join("   ·   ") || "DARKROOM CINEMA";
-          const swSz = fitTrackedFontSize(ctx, subWhisper, iw * 0.9, Math.max(13, textScale * 0.017), 10, 0.09, (sz) => monoFont(sz, 500));
-          ctx.fillStyle = "rgba(255,255,255,0.62)";
-          ctx.font = monoFont(swSz, 500);
-          drawTrackedText(ctx, subWhisper, cx, ch - Math.round(botBarH * 0.2), swSz * 0.09, "center");
-        } else if (style === "vertical") {
-          // 4. 📜 东方竖排 (Xuan Rice-Paper Canvas + Vertical Right-Side Chinese Poetry + Vermilion Red Seal Stamp!)
-          const padOuter = Math.round(iw * 0.052);
-          const rightColW = Math.round(Math.max(170, textScale * 0.24));
-          const botBarH = Math.round(Math.max(66, textScale * 0.082));
-          const cw = padOuter + iw + rightColW + padOuter;
-          const ch = padOuter + ih + botBarH + padOuter;
-          canvas.width = cw; canvas.height = ch;
-
-          // Warm archival Xuan paper background
-          ctx.fillStyle = "#f5f1e8";
-          ctx.fillRect(0, 0, cw, ch);
-
-          // Photo with delicate gallery drop shadow & thin ink border
-          ctx.save();
-          ctx.shadowColor = "rgba(35,30,22,0.12)";
-          ctx.shadowBlur = Math.round(baseDim * 0.014);
-          ctx.shadowOffsetY = Math.round(baseDim * 0.005);
-          ctx.drawImage(img, padOuter, padOuter, iw, ih);
-          ctx.restore();
-          ctx.strokeStyle = "rgba(35,30,22,0.16)";
-          ctx.lineWidth = Math.max(1.2, Math.round(baseDim * 0.0009));
-          ctx.strokeRect(padOuter, padOuter, iw, ih);
-
-          // Vertical Chinese Poetry on the right column (flows top-to-bottom, right-to-left columns!)
-          const colCenterX = padOuter + iw + rightColW * 0.52;
-          const vText = captionTxt || p.location || "光影留痕";
-          const vChars = Array.from(vText);
-          const maxCharsPerCol = Math.max(8, Math.min(14, Math.floor((ih * 0.68) / Math.max(24, textScale * 0.044))));
-          const cols = [];
-          for (let i = 0; i < vChars.length && cols.length < 2; i += maxCharsPerCol) {
-            cols.push(vChars.slice(i, i + maxCharsPerCol));
-          }
-          const vSz = Math.round(Math.max(22, Math.min(rightColW * 0.28, (ih * 0.64) / Math.max(7, cols[0].length * 1.28))));
-          const vStep = Math.round(vSz * 1.38);
-          const colGap = Math.round(vSz * 1.55);
-
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillStyle = "#1f1d1a";
-          ctx.font = serifFont(vSz, 500);
-
-          const startTopY = padOuter + Math.round(ih * 0.14);
-          let lastColX = colCenterX;
-          let lastCharY = startTopY;
-          cols.forEach((colChars, cIdx) => {
-            // Traditional Chinese reads right column first, then left column
-            const xOff = cols.length === 2 ? (cIdx === 0 ? colGap * 0.5 : -colGap * 0.5) : 0;
-            const cx = colCenterX + xOff;
-            let cy = startTopY;
-            colChars.forEach((ch) => {
-              ctx.fillText(ch, cx, cy);
-              cy += vStep;
-            });
-            lastColX = cx;
-            lastCharY = cy;
-          });
-
-          // Authentic Vermilion Red Seal Chop Stamp (朱红印章) directly below the poem!
-          const sealChars = extractSealChars(p.location, captionTxt);
-          const sealW = Math.round(Math.max(26, vSz * 1.05));
-          const sealH = Math.round(sealW * 1.48);
-          const sealX = lastColX - sealW / 2;
-          const sealY = Math.min(padOuter + ih - sealH - 8, lastCharY + Math.round(vSz * 0.35));
-          ctx.save();
-          drawRoundRectPath(ctx, sealX, sealY, sealW, sealH, Math.round(sealW * 0.14));
-          ctx.fillStyle = "#c42b23";
-          ctx.fill();
-          ctx.strokeStyle = "rgba(255,248,240,0.45)";
-          ctx.lineWidth = Math.max(1.2, Math.round(sealW * 0.045));
-          drawRoundRectPath(ctx, sealX + 3, sealY + 3, sealW - 6, sealH - 6, Math.round(sealW * 0.08));
-          ctx.stroke();
-          ctx.fillStyle = "#faf6ef";
-          ctx.font = serifFont(Math.round(sealW * 0.52), 700);
-          ctx.fillText(sealChars[0], lastColX, sealY + sealH * 0.31);
-          ctx.fillText(sealChars[1], lastColX, sealY + sealH * 0.71);
-          ctx.restore();
-
-          // Subtle vertical date whisper at top-right edge if date exists
-          if (tm.date) {
-            const dtSz = Math.round(Math.max(11, textScale * 0.0155));
-            ctx.save();
-            ctx.translate(cw - padOuter * 0.75, padOuter + Math.round(ih * 0.06));
-            ctx.rotate(Math.PI / 2);
-            ctx.fillStyle = "#918a7e";
-            ctx.font = monoFont(dtSz, 500);
-            drawTrackedText(ctx, tm.date, 0, 0, dtSz * 0.12, "left");
-            ctx.restore();
-          }
-
-          // Clean bottom archive bar aligned strictly under the photo
-          const barY = padOuter + ih + botBarH * 0.56;
-          const fullSpec = [camTxt, lensClean, paramsStr].filter(Boolean).join("  ·  ");
-          const fsSz = fitTrackedFontSize(ctx, fullSpec, iw * 0.98, Math.max(14, textScale * 0.02), 10, 0.04, (sz) => monoFont(sz, 500));
-          ctx.fillStyle = "#575148";
-          ctx.font = monoFont(fsSz, 500);
-          drawTrackedText(ctx, fullSpec, padOuter, barY, fsSz * 0.04, "left");
-        } else if (style === "polaroid") {
-          // 5. 📸 拍立得 (Floating 3D Instant Polaroid Card over Soft Pastel Ambient Backdrop!)
-          if (!wmCachedBlur) wmCachedBlur = createAmbientBlurCanvas(img);
-          if (!wmCachedPal) wmCachedPal = analyzeImageFast(img).palette;
-          const outerPad = Math.round(iw * 0.085);
-          const cardPad = Math.round(iw * 0.048);
-          const capSz = Math.round(Math.max(24, textScale * 0.036));
-          const capTrack = capSz * 0.14;
-          ctx.font = serifFont(capSz, 500);
-          const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.9, capTrack, 2) : [];
-          const capLineH = Math.round(capSz * 1.52);
-
-          const chinH = Math.round(Math.max(185, textScale * 0.245)) + (capLines.length > 1 ? capLineH : 0);
-          const cardW = iw + cardPad * 2;
-          const cardH = ih + cardPad + chinH;
-          const cw = cardW + outerPad * 2;
-          const ch = cardH + outerPad * 2;
-          canvas.width = cw; canvas.height = ch;
-
-          // Dreamy pastel ambient studio backdrop
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = "high";
-          ctx.drawImage(wmCachedBlur, -cw * 0.08, -ch * 0.08, cw * 1.16, ch * 1.16);
-          ctx.fillStyle = "rgba(246,244,239,0.74)";
-          ctx.fillRect(0, 0, cw, ch);
-
-          // 3D Floating Polaroid Paper Card
-          ctx.save();
-          ctx.shadowColor = "rgba(24,20,16,0.22)";
-          ctx.shadowBlur = Math.round(textScale * 0.06);
-          ctx.shadowOffsetY = Math.round(textScale * 0.025);
-          drawRoundRectPath(ctx, outerPad, outerPad, cardW, cardH, Math.round(textScale * 0.012));
-          ctx.fillStyle = "#fdfcf9";
-          ctx.fill();
-          ctx.restore();
-
-          // Photo recessed cleanly inside Polaroid frame
-          const px = outerPad + cardPad;
-          const py = outerPad + cardPad;
-          ctx.drawImage(img, px, py, iw, ih);
-          ctx.strokeStyle = "rgba(20,20,20,0.1)";
-          ctx.lineWidth = Math.max(1.2, Math.round(baseDim * 0.001));
-          ctx.strokeRect(px, py, iw, ih);
-
-          const cx = cw / 2;
-          ctx.textBaseline = "middle";
-          let y = py + ih + Math.round(chinH * 0.28);
-
-          // Warm personal note on Polaroid chin
-          const noteLines = capLines.length ? capLines : [p.location || camTxt];
-          ctx.fillStyle = "#262421";
-          ctx.font = serifFont(capSz, 500);
-          noteLines.forEach((ln) => {
-            drawTrackedText(ctx, ln, cx, y, capTrack, "center");
-            y += capLineH;
-          });
-
-          // 5 tiny film color dots
-          const dotR = Math.round(Math.max(6, textScale * 0.0095));
-          const dotGap = Math.round(dotR * 1.6);
-          const dotY = py + ih + chinH - Math.round(chinH * 0.34);
-          const dotsW = wmCachedPal.length * (dotR * 2) + (wmCachedPal.length - 1) * dotGap;
-          let dx = cx - dotsW / 2 + dotR;
-          wmCachedPal.forEach((hex) => {
-            ctx.fillStyle = hex;
-            ctx.beginPath();
-            ctx.arc(dx, dotY, dotR, 0, Math.PI * 2);
-            ctx.fill();
-            dx += dotR * 2 + dotGap;
-          });
-
-          // Vintage Polaroid bottom metadata stamp
-          const stamp = [camTxt, paramsStr, tm.date, p.location].filter(Boolean).join("  ·  ");
-          const stSz = fitTrackedFontSize(ctx, stamp, iw * 0.94, Math.max(13, textScale * 0.0185), 10, 0.04, (sz) => monoFont(sz, 500));
-          ctx.fillStyle = "#6b665e";
-          ctx.font = monoFont(stSz, 500);
-          drawTrackedText(ctx, stamp, cx, py + ih + chinH - Math.round(chinH * 0.14), stSz * 0.04, "center");
-        } else {
-          // 6. 🔴 经典徕卡 (Refined Swiss Minimalist Brand Print)
-          const padX = Math.round(iw * 0.048);
-          const padTop = padX;
-
-          const capSz = Math.round(Math.max(22, textScale * 0.034));
-          const capTrack = capSz * 0.16;
-          ctx.font = serifFont(capSz, 500);
-          const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
-          const capLineH = Math.round(capSz * 1.58);
-          const capTopGap = capLines.length ? Math.round(textScale * 0.056) : 0;
-          const capBotGap = capLines.length ? Math.round(textScale * 0.044) : 0;
-          const capBlockH = capLines.length ? (capTopGap + capLines.length * capLineH + capBotGap) : 0;
-
-          const barTopPad = Math.round(textScale * (capLines.length ? 0.038 : 0.046));
-          const barInnerH = Math.round(Math.max(54, textScale * 0.068));
-          const barBotPad = Math.round(textScale * 0.048);
-          const footerH = capBlockH + barTopPad + barInnerH + barBotPad;
-          const cw = iw + padX * 2;
-          const ch = ih + padTop + footerH;
-          canvas.width = cw; canvas.height = ch;
-
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, cw, ch);
-          ctx.drawImage(img, padX, padTop, iw, ih);
-
-          let curY = padTop + ih;
-          if (capLines.length) {
-            ctx.textBaseline = "middle";
-            ctx.fillStyle = "#1c1c1e";
-            ctx.font = serifFont(capSz, 500);
-            let qy = curY + capTopGap + Math.round(capLineH * 0.46);
-            capLines.forEach((ln) => {
-              drawTrackedText(ctx, ln, cw / 2, qy, capTrack, "center");
-              qy += capLineH;
-            });
-            curY += capBlockH;
-            drawSoftHairline(
-              ctx,
-              padX + Math.round(iw * 0.06),
-              curY,
-              Math.round(iw * 0.88),
-              Math.max(1, Math.round(textScale * 0.0011)),
-              "rgba(20,20,24,0.12)"
-            );
-          }
-
-          const cy = curY + barTopPad + barInnerH * 0.5;
-          const rightX = cw - padX;
-          const maxRightW = iw * 0.52;
-          const paramSz = fitTrackedFontSize(ctx, paramsStr, maxRightW, Math.max(16, textScale * 0.0235), 11, 0.025, (sz) => monoFont(sz, 700));
-          const rightSub = p.location ? p.location : "DARKROOM ARCHIVE";
-          const rightSubTrack = p.location ? 0.1 : 0.08;
-          const rightSubSz = fitTrackedFontSize(ctx, rightSub, maxRightW, Math.max(12, Math.round(paramSz * 0.66)), 10, rightSubTrack, (sz) => (p.location ? serifFont(sz, 500) : monoFont(sz, 500)));
-
-          ctx.textBaseline = "middle";
-          ctx.font = monoFont(paramSz, 700);
-          const wParam = measureTrackedText(ctx, paramsStr, paramSz * 0.025);
-          ctx.font = p.location ? serifFont(rightSubSz, 500) : monoFont(rightSubSz, 500);
-          const wSub = measureTrackedText(ctx, rightSub, rightSubSz * rightSubTrack);
-          const pWidth = Math.max(wParam, wSub);
-
-          const barGap = Math.round(Math.max(14, paramSz * 0.68));
-          const barW = Math.max(2.5, Math.round(paramSz * 0.11));
-          const barX = rightX - pWidth - barGap;
-          const maxLeftW = Math.max(110, barX - padX - barGap);
-          const row1Y = cy - Math.round(barInnerH * 0.24);
-          const row2Y = cy + Math.round(barInnerH * 0.28);
-
-          ctx.fillStyle = "#18181b";
-          ctx.font = monoFont(paramSz, 700);
-          drawTrackedText(ctx, paramsStr, rightX, row1Y, paramSz * 0.025, "right");
-
-          ctx.fillStyle = "#6e6e73";
-          ctx.font = p.location ? serifFont(rightSubSz, 500) : monoFont(rightSubSz, 500);
-          drawTrackedText(ctx, rightSub, rightX, row2Y, rightSubSz * rightSubTrack, "right");
-
-          ctx.fillStyle = "#e20613";
-          ctx.fillRect(barX, row1Y - Math.round(paramSz * 0.42), barW, (row2Y - row1Y) + Math.round(paramSz * 0.86));
-
-          const dotR = Math.max(4, Math.round(paramSz * 0.25));
-          const titleOffset = dotR * 2 + Math.round(paramSz * 0.42);
-          const titleSz = fitTrackedFontSize(ctx, camTxt, maxLeftW - titleOffset, Math.max(18, textScale * 0.027), 12, 0.05, (sz) => sansFont(sz, 700));
-
-          ctx.fillStyle = "#e20613";
-          ctx.beginPath();
-          ctx.arc(padX + dotR, row1Y, dotR, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = "#141416";
-          ctx.font = sansFont(titleSz, 700);
-          drawTrackedText(ctx, fitTrackedText(ctx, camTxt, maxLeftW - titleOffset, titleSz * 0.05), padX + titleOffset, row1Y, titleSz * 0.05, "left");
-
-          const leftSub = [lensClean, tm.date].filter(Boolean).join("  ·  ") || p.title || "";
-          const leftSubSz = fitTrackedFontSize(ctx, leftSub, maxLeftW, Math.max(12, Math.round(titleSz * 0.58)), 10, 0.02, (sz) => monoFont(sz, 500));
-          ctx.fillStyle = "#6e6e73";
-          ctx.font = monoFont(leftSubSz, 500);
-          drawTrackedText(ctx, fitTrackedText(ctx, leftSub, maxLeftW, leftSubSz * 0.02), padX, row2Y, leftSubSz * 0.02, "left");
-        }
+        const resObj = composeWatermarkCanvas(img, p, style, captionTxt, {
+          ratio: G.wmRatio,
+          showExif: G.wmShowExif,
+          blurCanvas: wmCachedBlur,
+          palette: wmCachedPal,
+        });
+        wmCachedBlur = resObj.blurCanvas;
+        wmCachedPal = resObj.palette;
+        const canvas = resObj.canvas;
 
         const dataUrl = canvas.toDataURL("image/jpeg", 0.93);
         const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.93));
@@ -4989,12 +5987,139 @@
     };
     $("closeWmBtn").onclick = () => $("wmMask").classList.remove("show");
     $("wmMask").onclick = (e) => { if (e.target === $("wmMask")) $("wmMask").classList.remove("show"); };
-    $("wmBlurBtn").onclick = () => renderWatermarkFrame("blur");
-    $("wmFilmBtn").onclick = () => renderWatermarkFrame("film");
-    $("wmCinemaBtn").onclick = () => renderWatermarkFrame("cinema");
-    $("wmVerticalBtn").onclick = () => renderWatermarkFrame("vertical");
-    $("wmPolaroidBtn").onclick = () => renderWatermarkFrame("polaroid");
-    $("wmLeicaBtn").onclick = () => renderWatermarkFrame("leica");
+    $("wmStyleStrip").querySelectorAll("[data-wm-st]").forEach((btn) => {
+      btn.onclick = () => renderWatermarkFrame(btn.getAttribute("data-wm-st"));
+    });
+    $("wmRatioPills").querySelectorAll("[data-wm-ratio]").forEach((btn) => {
+      btn.onclick = () => {
+        G.wmRatio = btn.getAttribute("data-wm-ratio") || "auto";
+        localStorage.setItem("gal_wm_ratio", G.wmRatio);
+        renderWatermarkFrame(G.wmStyle);
+      };
+    });
+    $("wmShowExifChk").addEventListener("change", () => {
+      G.wmShowExif = $("wmShowExifChk").checked;
+      localStorage.setItem("gal_wm_exif", G.wmShowExif ? "1" : "0");
+      renderWatermarkFrame(G.wmStyle);
+    });
+
+    // ---- Batch Watermark Export (Up to 12 Photos) ----
+    let batchWmStyle = G.wmStyle || "blur";
+    let batchWmRatio = G.wmRatio || "auto";
+    let batchWmResults = [];
+
+    function syncBatchWmControls() {
+      $("batchWmStyleStrip").querySelectorAll("[data-bwm-st]").forEach((b) => {
+        b.className = b.getAttribute("data-bwm-st") === batchWmStyle ? "g-btn accent" : "g-btn";
+      });
+      $("batchWmRatioPills").querySelectorAll("[data-bwm-ratio]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-bwm-ratio") === batchWmRatio);
+      });
+    }
+
+    $("batchWmStyleStrip").querySelectorAll("[data-bwm-st]").forEach((b) => {
+      b.onclick = () => { batchWmStyle = b.getAttribute("data-bwm-st"); syncBatchWmControls(); };
+    });
+    $("batchWmRatioPills").querySelectorAll("[data-bwm-ratio]").forEach((b) => {
+      b.onclick = () => { batchWmRatio = b.getAttribute("data-bwm-ratio"); syncBatchWmControls(); };
+    });
+
+    $("batchWmBtn").onclick = () => {
+      const rels = Array.from(G.selectedRels);
+      if (!rels.length) return;
+      if (rels.length > 12) {
+        showToast("⚠️ 批量套水印单次最多支持 12 张，将处理前 12 张", 2800);
+      }
+      batchWmStyle = G.wmStyle || "blur";
+      batchWmRatio = G.wmRatio || "auto";
+      batchWmResults = [];
+      syncBatchWmControls();
+      $("batchWmTitle").textContent = `🎨 批量套水印（已选 ${Math.min(rels.length, 12)} 张）`;
+      $("batchWmCaptionInput").value = "";
+      $("batchWmProgBox").classList.add("hidden");
+      $("batchWmGrid").classList.add("hidden");
+      $("batchWmGrid").innerHTML = "";
+      $("batchWmActions").classList.add("hidden");
+      $("batchWmMask").classList.add("show");
+    };
+    $("closeBatchWmBtn").onclick = () => $("batchWmMask").classList.remove("show");
+    $("batchWmMask").onclick = (e) => { if (e.target === $("batchWmMask")) $("batchWmMask").classList.remove("show"); };
+
+    $("runBatchWmBtn").onclick = async () => {
+      const rels = Array.from(G.selectedRels).slice(0, 12);
+      const targets = rels.map((rel) => G.photos.find((x) => x.rel === rel)).filter(Boolean);
+      if (!targets.length) return;
+      const customCap = $("batchWmCaptionInput").value.trim();
+      const btn = $("runBatchWmBtn");
+      btn.disabled = true;
+      batchWmResults = [];
+      $("batchWmProgBox").classList.remove("hidden");
+      $("batchWmGrid").classList.remove("hidden");
+      $("batchWmGrid").innerHTML = "";
+      $("batchWmActions").classList.add("hidden");
+
+      for (let i = 0; i < targets.length; i++) {
+        const p = targets[i];
+        $("batchWmProgText").textContent = `正在渲染 ${i + 1} / ${targets.length}：${p.name}...`;
+        $("batchWmProgFill").style.width = `${Math.round(((i + 0.2) / targets.length) * 100)}%`;
+        try {
+          const im = new Image();
+          im.crossOrigin = "anonymous";
+          im.src = `/api/gallery/thumb?path=${encodeURIComponent(p.rel)}&w=1600&v=${p.mtime || 0}_${p.size || 0}`;
+          await new Promise((res, rej) => { im.onload = res; im.onerror = rej; });
+          const cap = customCap || p.caption || "";
+          const { canvas } = composeWatermarkCanvas(im, p, batchWmStyle, cap, { ratio: batchWmRatio, showExif: true });
+          const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.91));
+          const url = URL.createObjectURL(blob);
+          const fname = `${(p.title || "photo").replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_${batchWmStyle}.jpg`;
+          const rIdx = batchWmResults.length;
+          batchWmResults.push({ blob, url, name: fname });
+          const card = document.createElement("div");
+          card.className = "batch-wm-card";
+          card.innerHTML = `<img src="${url}" alt="${esc(fname)}" /><button class="batch-wm-dl" type="button" data-bwm-one="${rIdx}">存</button>`;
+          card.querySelector("[data-bwm-one]").onclick = async () => {
+            const item = batchWmResults[rIdx];
+            if (!item) return;
+            if (IS_IOS_TOUCH) {
+              const ok = await shareFileNative(item.blob, item.name);
+              if (!ok) showToast("👆 可直接长按这张缩略图存相册", 2200);
+            } else {
+              triggerBlobSave(item.blob, item.name);
+            }
+          };
+          $("batchWmGrid").appendChild(card);
+        } catch (_) {}
+        $("batchWmProgFill").style.width = `${Math.round(((i + 1) / targets.length) * 100)}%`;
+      }
+      btn.disabled = false;
+      $("batchWmProgText").textContent = `✅ 已完成 ${batchWmResults.length} 张水印图生成！`;
+      if (batchWmResults.length) {
+        $("batchWmActions").classList.remove("hidden");
+        const canMultiShare = Boolean(navigator.share && navigator.canShare);
+        $("batchWmShareAllBtn").classList.toggle("hidden", !canMultiShare);
+        $("batchWmDownloadAllBtn").classList.toggle("hidden", IS_IOS_PWA && canMultiShare);
+      }
+    };
+
+    $("batchWmShareAllBtn").onclick = async () => {
+      if (!batchWmResults.length || !navigator.share) return;
+      try {
+        const files = batchWmResults.map((x) => new File([x.blob], x.name, { type: "image/jpeg" }));
+        if (navigator.canShare && !navigator.canShare({ files })) {
+          showToast("当前浏览器不支持一次多图分享，可点每张图右下角「存」或长按保存", 3000);
+          return;
+        }
+        await navigator.share({ files, title: `暗房画廊批量水印 (${files.length} 张)` });
+      } catch (e) {
+        if (e && e.name !== "AbortError") showToast("👆 可长按单张图片或点右下角「存」保存", 2500);
+      }
+    };
+    $("batchWmDownloadAllBtn").onclick = () => {
+      batchWmResults.forEach((x, idx) => {
+        setTimeout(() => triggerBlobSave(x.blob, x.name), idx * 240);
+      });
+      showToast(`💾 正在逐张保存 ${batchWmResults.length} 张水印图...`, 2400);
+    };
     $("wmNativeShareBtn").onclick = async () => {
       if (!G.wmBlob) return;
       const ok = await shareFileNative(G.wmBlob, G.wmName);
@@ -5135,7 +6260,96 @@
       });
     }
 
+    const GAL_CHUNK_THRESHOLD = 8 * 1024 * 1024;
+    const GAL_CHUNK_SIZE = 4 * 1024 * 1024;
+
+    async function uploadSingleGalleryPhotoChunked(file, album, onProgress, overwrite = false, replaceRel = "") {
+      const totalSize = file.size || 0;
+      const totalChunks = Math.max(1, Math.ceil(totalSize / GAL_CHUNK_SIZE));
+      const initR = await fetch("/api/gallery/upload-chunk/init", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          total_size: totalSize,
+          chunk_size: GAL_CHUNK_SIZE,
+          total_chunks: totalChunks,
+          file_mtime: String(file.lastModified || 0),
+          is_gallery: true,
+          album,
+          overwrite,
+          replace_rel: replaceRel,
+        }),
+      });
+      if (!initR.ok) throw new Error((await initR.json().catch(() => ({}))).detail || `初始化续传失败 (${initR.status})`);
+      const initD = await initR.json();
+      const uid = initD.upload_id;
+      const scope = initD.dest_scope || "cloud";
+      const doneSet = new Set(initD.uploaded_chunks || []);
+      let doneBytes = 0;
+      doneSet.forEach((ci) => {
+        const s = ci * GAL_CHUNK_SIZE;
+        doneBytes += Math.min(GAL_CHUNK_SIZE, Math.max(0, totalSize - s));
+      });
+      if (initD.resumed && doneBytes > 0) {
+        const pct = Math.round((doneBytes / Math.max(1, totalSize)) * 100);
+        showToast(`⚡ 已触发断点续传：${file.name} 从 ${pct}% 继续`, 2200);
+      }
+      if (onProgress) onProgress(doneBytes, totalSize);
+
+      for (let i = 0; i < totalChunks; i++) {
+        if (doneSet.has(i)) continue;
+        const start = i * GAL_CHUNK_SIZE;
+        const end = Math.min(totalSize, start + GAL_CHUNK_SIZE);
+        const slice = file.slice(start, end);
+        let ok = false;
+        let lastErr = null;
+        for (let tries = 0; tries < 3; tries++) {
+          try {
+            await new Promise((resolve, reject) => {
+              const xhr = new XMLHttpRequest();
+              xhr.open("POST", `/api/gallery/upload-chunk/part?upload_id=${encodeURIComponent(uid)}&index=${i}&scope=${encodeURIComponent(scope)}`);
+              xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable && onProgress) onProgress(Math.min(totalSize, doneBytes + ev.loaded), totalSize);
+              };
+              xhr.onload = () => {
+                if (xhr.status === 200) resolve();
+                else {
+                  let m = `HTTP ${xhr.status}`;
+                  try { m = JSON.parse(xhr.responseText).detail || m; } catch (_) {}
+                  reject(new Error(m));
+                }
+              };
+              xhr.onerror = () => reject(new Error("网络中断"));
+              xhr.send(slice);
+            });
+            ok = true;
+            break;
+          } catch (e) {
+            lastErr = e;
+            await new Promise((r) => setTimeout(r, 700 * (tries + 1)));
+          }
+        }
+        if (!ok) throw lastErr || new Error(`分片 #${i} 上传失败`);
+        doneBytes += (end - start);
+        if (onProgress) onProgress(doneBytes, totalSize);
+      }
+
+      const finR = await fetch("/api/gallery/upload-chunk/finish", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: uid, scope }),
+      });
+      if (!finR.ok) throw new Error((await finR.json().catch(() => ({}))).detail || "合并分片失败");
+      return finR.json();
+    }
+
     function uploadSingleGalleryPhoto(file, album, onProgress, overwrite = false, replaceRel = "") {
+      if ((file.size || 0) > GAL_CHUNK_THRESHOLD) {
+        return uploadSingleGalleryPhotoChunked(file, album, onProgress, overwrite, replaceRel);
+      }
       return new Promise((resolve, reject) => {
         const form = new FormData();
         form.append("album", album);
@@ -5406,11 +6620,962 @@
       }, 180);
     });
 
+    // ---- Redesigned PC Sync Studio (Folder Browser + Real Thumbnails + KPI + Filter + Live 2-Way Progress) ----
+    let pcSyncItems = [];
+    let pcSyncSelected = new Set();
+    let pcSyncFilter = "all";
+    let pcSyncAbort = false;
+    let pcSyncRunning = false;
+    let pcSyncPickerTarget = null;
+    let pcSyncPickerCur = "";
+    let pcSyncPickerParent = "";
+
+    function renderPcSyncAlbumChips() {
+      const cur = $("pcSyncAlbInput").value.trim();
+      const albs = ["", ...G.albums.filter((a) => a && a !== "默认画廊")];
+      $("pcSyncAlbChips").innerHTML = albs.map((a) => {
+        const label = a || "默认画廊";
+        const active = cur === a ? " active" : "";
+        return `<button class="album-pill${active}" type="button" data-ps-alb="${esc(a)}" style="padding:3px 9px;font-size:11px;">${a ? "📁 " : "🖼️ "}${esc(label)}</button>`;
+      }).join("");
+      $("pcSyncAlbChips").querySelectorAll("[data-ps-alb]").forEach((b) => {
+        b.onclick = () => {
+          $("pcSyncAlbInput").value = b.getAttribute("data-ps-alb") || "";
+          renderPcSyncAlbumChips();
+        };
+      });
+    }
+
+    async function loadPcSyncDirPicker(pathStr) {
+      $("pcSyncPickerList").innerHTML = `<span style="font-size:11.5px;color:var(--sub);">正在读取目录...</span>`;
+      try {
+        const r = await fetch(`/api/pc-gallery-sync/dirs?path=${encodeURIComponent(pathStr || "")}`, { credentials: "same-origin" });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "读取目录失败");
+        pcSyncPickerCur = d.path || "";
+        pcSyncPickerParent = d.parent || "";
+        $("pcSyncPickerPath").textContent = pcSyncPickerCur || "💻 我的电脑（选择盘符）";
+        $("pcSyncPickerUpBtn").disabled = !pcSyncPickerCur;
+        $("pcSyncPickerUseBtn").disabled = !pcSyncPickerCur;
+        const dirs = d.dirs || [];
+        if (!dirs.length) {
+          $("pcSyncPickerList").innerHTML = `<span style="font-size:11.5px;color:var(--muted);">（该目录下没有子文件夹，可直接点右上角「✓ 选定此目录」）</span>`;
+          return;
+        }
+        $("pcSyncPickerList").innerHTML = dirs.map((x) =>
+          `<button class="album-pill" type="button" data-ps-dir="${esc(x.path)}" style="padding:4px 10px;font-size:11.5px;">📁 ${esc(x.name)}</button>`
+        ).join("");
+        $("pcSyncPickerList").querySelectorAll("[data-ps-dir]").forEach((b) => {
+          b.onclick = () => loadPcSyncDirPicker(b.getAttribute("data-ps-dir"));
+        });
+      } catch (err) {
+        $("pcSyncPickerList").innerHTML = `<span style="font-size:11.5px;color:#f87171;">❌ ${esc(err.message)}</span>`;
+      }
+    }
+
+    function openPcSyncDirPicker(targetInputId, titleTxt) {
+      pcSyncPickerTarget = targetInputId;
+      $("pcSyncPickerTitle").textContent = titleTxt;
+      $("pcSyncDirPicker").classList.remove("hidden");
+      loadPcSyncDirPicker($(targetInputId).value.trim());
+    }
+
+    $("pcSyncBrowseSrcBtn").onclick = () => openPcSyncDirPicker("pcSyncSrcInput", "📂 选择电脑成片目录");
+    $("pcSyncBrowseExifBtn").onclick = () => openPcSyncDirPicker("pcSyncExifInput", "🧲 选择原片 EXIF 搜索目录");
+    $("pcSyncPickerUpBtn").onclick = () => loadPcSyncDirPicker(pcSyncPickerParent);
+    $("pcSyncPickerCloseBtn").onclick = () => $("pcSyncDirPicker").classList.add("hidden");
+    $("pcSyncPickerUseBtn").onclick = () => {
+      if (pcSyncPickerTarget && pcSyncPickerCur) $(pcSyncPickerTarget).value = pcSyncPickerCur;
+      $("pcSyncDirPicker").classList.add("hidden");
+    };
+    $("pcSyncAlbInput").addEventListener("input", renderPcSyncAlbumChips);
+    $("pcSyncExpandCfgBtn").onclick = () => {
+      $("pcSyncCollapsedBar").classList.add("hidden");
+      $("pcSyncConfigBox").classList.remove("hidden");
+    };
+
+    function syncPcSyncRunButton() {
+      let cnt = 0, bytes = 0;
+      pcSyncSelected.forEach((idx) => {
+        const it = pcSyncItems[idx];
+        if (it && !it._done) { cnt++; bytes += (it.size || 0); }
+      });
+      $("pcSyncRunBtn").disabled = cnt === 0 || pcSyncRunning;
+      $("pcSyncRunBtn").textContent = cnt > 0
+        ? `🚀 同步选中的 ${cnt} 张 (${fmtSize(bytes)})`
+        : "请先勾选要同步的照片";
+      const visibleIdxs = getFilteredPcSyncIdxs();
+      const allVisSel = visibleIdxs.length > 0 && visibleIdxs.every((i) => pcSyncSelected.has(i));
+      $("pcSyncToggleAllBtn").textContent = allVisSel ? "取消全选" : "全选当前";
+    }
+
+    function getFilteredPcSyncIdxs() {
+      const out = [];
+      pcSyncItems.forEach((it, idx) => {
+        if (pcSyncFilter === "borrow" && !it.borrowed_from) return;
+        if (pcSyncFilter === "native" && !it.has_native_exif) return;
+        if (pcSyncFilter === "noexif" && (it.has_native_exif || it.borrowed_from)) return;
+        out.push(idx);
+      });
+      return out;
+    }
+
+    function renderPcSyncList() {
+      const idxs = getFilteredPcSyncIdxs();
+      if (!idxs.length) {
+        $("pcSyncList").innerHTML = `<div style="font-size:12px;color:var(--muted);text-align:center;padding:18px 0;">当前筛选条件下暂无照片</div>`;
+        syncPcSyncRunButton();
+        return;
+      }
+      $("pcSyncList").innerHTML = idxs.map((idx) => {
+        const it = pcSyncItems[idx];
+        const checked = pcSyncSelected.has(idx);
+        const thUrl = `/api/pc-gallery-sync/thumb?path=${encodeURIComponent(it.path)}&w=160&v=${it.mtime || 0}_${it.size || 0}`;
+        const exBadge = it.has_native_exif
+          ? `<span class="sim-score">自带参数</span>`
+          : (it.borrowed_from
+            ? `<span class="sim-score" style="background:rgba(168,85,247,0.18);color:#c084fc;border-color:rgba(168,85,247,0.38);">🧲 借用 ${esc(it.borrowed_from)}</span>`
+            : `<span class="sim-score" style="background:rgba(148,163,184,0.14);color:var(--sub);border-color:rgba(148,163,184,0.28);">无参</span>`);
+        const rawTag = it.is_raw ? `<span class="raw-badge">RAW</span>` : "";
+        const albTag = it.album && it.album !== "默认画廊" ? ` · 📁${it.album}` : "";
+        const exObj = it.borrowed_from ? it.borrowed_exif : (it.has_native_exif ? it.native_exif : null);
+        const spec = exObj
+          ? [prettyCamModel(exObj.model), fmtParams(exObj), exObj.taken_at].filter(Boolean).join(" · ")
+          : "未找到同名原片";
+        const rowCls = it._done ? " is-done" : (it._err ? " is-err" : "");
+        const stTxt = it._done ? "✅ 已同步" : (it._uploading ? "⏳ 传输中" : (it._err ? "❌ 失败" : (it.status === "updated" ? "🔄 更新" : "")));
+        return `
+          <label class="ps-photo-row${rowCls}" id="psRow_${idx}">
+            <input type="checkbox" data-ps-chk="${idx}" ${checked ? "checked" : ""} ${pcSyncRunning || it._done ? "disabled" : ""} style="accent-color:var(--leica);width:16px;height:16px;flex-shrink:0;" />
+            <img class="ps-thumb" src="${thUrl}" loading="lazy" decoding="async" alt="" />
+            <div class="sim-info">
+              <div class="sim-title"><span>${rawTag}${esc(it.name)}</span>${exBadge}</div>
+              <div class="sim-spec">${fmtSize(it.size)}${esc(albTag)}${spec ? " · " + esc(spec) : ""}</div>
+            </div>
+            <span class="ps-row-state" id="psRowSt_${idx}">${stTxt}</span>
+          </label>
+        `;
+      }).join("");
+      $("pcSyncList").querySelectorAll("[data-ps-chk]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          const i = Number(cb.getAttribute("data-ps-chk"));
+          if (cb.checked) pcSyncSelected.add(i);
+          else pcSyncSelected.delete(i);
+          syncPcSyncRunButton();
+        });
+      });
+      syncPcSyncRunButton();
+    }
+
+    $("pcSyncFilterPills").querySelectorAll("[data-ps-flt]").forEach((b) => {
+      b.onclick = () => {
+        pcSyncFilter = b.getAttribute("data-ps-flt") || "all";
+        $("pcSyncFilterPills").querySelectorAll("[data-ps-flt]").forEach((x) => x.classList.toggle("active", x === b));
+        renderPcSyncList();
+      };
+    });
+    $("pcSyncToggleAllBtn").onclick = () => {
+      if (pcSyncRunning) return;
+      const vis = getFilteredPcSyncIdxs();
+      const allSel = vis.length > 0 && vis.every((i) => pcSyncSelected.has(i));
+      vis.forEach((i) => {
+        if (pcSyncItems[i] && pcSyncItems[i]._done) return;
+        if (allSel) pcSyncSelected.delete(i);
+        else pcSyncSelected.add(i);
+      });
+      renderPcSyncList();
+    };
+
+    async function openPcSyncModal() {
+      $("uploadMask").classList.remove("show");
+      $("pcSyncDirPicker").classList.add("hidden");
+      $("pcSyncCollapsedBar").classList.add("hidden");
+      $("pcSyncConfigBox").classList.remove("hidden");
+      $("pcSyncResultBox").classList.add("hidden");
+      $("pcSyncProgBox").classList.add("hidden");
+      $("pcSyncRunBtn").classList.add("hidden");
+      $("pcSyncScanBtn").disabled = false;
+      pcSyncAbort = false;
+      pcSyncRunning = false;
+      $("pcSyncStatusPill").textContent = "检测中...";
+      $("pcSyncStatusPill").className = "ps-status-pill offline";
+      $("pcSyncMask").classList.add("show");
+      renderPcSyncAlbumChips();
+      try {
+        const r = await fetch("/api/pc-gallery-sync/config", { credentials: "same-origin" });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.pc_online === false) {
+          $("pcSyncStatusPill").textContent = "💤 电脑离线";
+          $("pcSyncStatusPill").className = "ps-status-pill offline";
+          $("pcSyncBanner").innerHTML = "💤 <strong>电脑当前未开机</strong>：开机在线后，即使出门在外用 5G 也能遥控家里电脑把新修成的照片直传到画廊（不走手机流量）。";
+          $("pcSyncScanBtn").disabled = true;
+          return;
+        }
+        $("pcSyncStatusPill").textContent = "🟢 电脑在线";
+        $("pcSyncStatusPill").className = "ps-status-pill";
+        $("pcSyncBanner").innerHTML = "只读扫描电脑文件夹，跨影集自动跳过画廊已有旧图；PS 无参成片会自动从原片目录借用同名 <code>.NEF/.JPG</code> 的真实相机参数。";
+        if (d.source_dir) $("pcSyncSrcInput").value = d.source_dir;
+        if (d.exif_root) $("pcSyncExifInput").value = d.exif_root;
+        $("pcSyncAlbInput").value = d.album || (G.activeAlbum !== "ALL" && G.activeAlbum !== "默认画廊" ? G.activeAlbum : "");
+        $("pcSyncSubAlbChk").checked = Boolean(d.auto_subalbum);
+        renderPcSyncAlbumChips();
+        const sugs = d.suggestions || [];
+        $("pcSyncSugChips").innerHTML = sugs.map((s) =>
+          `<button class="album-pill" type="button" data-ps-sug="${esc(s)}" style="padding:3px 9px;font-size:11px;">📁 ${esc(s)}</button>`
+        ).join("");
+        $("pcSyncSugChips").querySelectorAll("[data-ps-sug]").forEach((b) => {
+          b.onclick = () => { $("pcSyncSrcInput").value = b.getAttribute("data-ps-sug"); };
+        });
+      } catch (err) {
+        $("pcSyncStatusPill").textContent = "⚠️ 检测失败";
+        $("pcSyncBanner").textContent = `❌ 检查电脑同步状态失败：${err.message}`;
+      }
+    }
+
+    const closePcSync = () => {
+      if (pcSyncRunning) {
+        showToast("正在同步传输中，请先点「⏹ 中止」再关闭", 2000);
+        return;
+      }
+      $("pcSyncMask").classList.remove("show");
+    };
+    $("openPcSyncBtn").onclick = openPcSyncModal;
+    $("heroPcSyncBtn").onclick = openPcSyncModal;
+    $("closePcSyncBtn").onclick = closePcSync;
+    $("cancelPcSyncBtn").onclick = closePcSync;
+    $("pcSyncMask").onclick = (e) => { if (e.target === $("pcSyncMask")) closePcSync(); };
+    $("pcSyncAbortBtn").onclick = () => {
+      pcSyncAbort = true;
+      $("pcSyncAbortBtn").disabled = true;
+      $("pcSyncProgText").textContent = "⏹ 正在安全停止剩余任务...";
+    };
+
+    $("pcSyncScanBtn").onclick = async () => {
+      const srcDir = $("pcSyncSrcInput").value.trim();
+      const exifRoot = $("pcSyncExifInput").value.trim();
+      const alb = $("pcSyncAlbInput").value.trim();
+      const incRaw = $("pcSyncRawChk").checked;
+      const autoSub = $("pcSyncSubAlbChk").checked;
+      if (!srcDir) { showToast("请先选择或填写电脑照片目录"); return; }
+      const btn = $("pcSyncScanBtn");
+      btn.disabled = true;
+      btn.textContent = "🔍 正在扫描目录并匹配原片 EXIF...";
+      $("pcSyncDirPicker").classList.add("hidden");
+      $("pcSyncResultBox").classList.add("hidden");
+      $("pcSyncRunBtn").classList.add("hidden");
+      try {
+        const r = await fetch("/api/pc-gallery-sync/scan", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_dir: srcDir, exif_root: exifRoot, album: alb, include_raw: incRaw, auto_subalbum: autoSub }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || `扫描失败 (${r.status})`);
+        pcSyncItems = (d.items || []).map((x) => ({ ...x, _done: false, _err: false, _uploading: false }));
+        pcSyncSelected = new Set(pcSyncItems.map((_, i) => i));
+        pcSyncFilter = "all";
+        $("pcSyncFilterPills").querySelectorAll("[data-ps-flt]").forEach((x) => x.classList.toggle("active", x.getAttribute("data-ps-flt") === "all"));
+
+        const borrowCnt = pcSyncItems.filter((x) => x.borrowed_from).length;
+        const totBytes = pcSyncItems.reduce((s, x) => s + (x.size || 0), 0);
+        $("pcSyncKpiNew").textContent = String(pcSyncItems.length);
+        $("pcSyncKpiNewSub").textContent = pcSyncItems.length ? `待同步 · ${fmtSize(totBytes)}` : "待同步";
+        $("pcSyncKpiBorrow").textContent = String(borrowCnt);
+        $("pcSyncKpiSkip").textContent = String(d.skipped_count || 0);
+        $("pcSyncResultBox").classList.remove("hidden");
+
+        // Collapse config box into compact 1-line summary bar so photo list gets max screen space!
+        $("pcSyncCollapsedSrc").textContent = `📁 ${d.source_dir || srcDir}`;
+        $("pcSyncCollapsedMeta").textContent = `→ ${autoSub ? "按子文件夹分影集" : (d.album || "默认画廊")}`;
+        $("pcSyncConfigBox").classList.add("hidden");
+        $("pcSyncCollapsedBar").classList.remove("hidden");
+
+        if (!pcSyncItems.length) {
+          $("pcSyncSummary").innerHTML = `✅ 目录共 <strong>${d.total_local || 0}</strong> 张照片，已全部收录在画廊中（跳过 ${d.skipped_count || 0} 张），暂无新增或修改照片！`;
+          $("pcSyncSummary").classList.remove("hidden");
+          $("pcSyncFilterBar").classList.add("hidden");
+          $("pcSyncList").classList.add("hidden");
+          return;
+        }
+        $("pcSyncSummary").classList.add("hidden");
+        $("pcSyncFilterBar").classList.remove("hidden");
+        $("pcSyncList").classList.remove("hidden");
+        renderPcSyncList();
+        $("pcSyncRunBtn").classList.remove("hidden");
+      } catch (err) {
+        $("pcSyncResultBox").classList.remove("hidden");
+        $("pcSyncSummary").classList.remove("hidden");
+        $("pcSyncSummary").textContent = `❌ ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔍 扫描电脑新增 / 修改照片";
+      }
+    };
+
+    $("pcSyncRunBtn").onclick = async () => {
+      const targetIdxs = Array.from(pcSyncSelected).filter((i) => pcSyncItems[i] && !pcSyncItems[i]._done);
+      if (!targetIdxs.length) return;
+      pcSyncRunning = true;
+      pcSyncAbort = false;
+      $("pcSyncRunBtn").disabled = true;
+      $("pcSyncExpandCfgBtn").disabled = true;
+      $("pcSyncAbortBtn").disabled = false;
+      $("pcSyncProgBox").classList.remove("hidden");
+      $("pcSyncProgFill").style.width = "3%";
+      renderPcSyncList();
+
+      let done = 0, okCnt = 0, exifCnt = 0, failCnt = 0, cursor = 0;
+      const total = targetIdxs.length;
+
+      const updateProg = (curName) => {
+        const pct = Math.min(100, Math.max(3, Math.round((done / total) * 100)));
+        $("pcSyncProgFill").style.width = `${pct}%`;
+        $("pcSyncProgText").textContent = `⚡ 电脑直传云端：已完成 ${done} / ${total} 张${curName ? ` · ${curName}` : ""} (${pct}%)`;
+      };
+      updateProg(pcSyncItems[targetIdxs[0]].name);
+
+      const worker = async () => {
+        while (true) {
+          if (pcSyncAbort) return;
+          const pos = cursor++;
+          if (pos >= total) return;
+          const idx = targetIdxs[pos];
+          const it = pcSyncItems[idx];
+          it._uploading = true;
+          const stEl = $(`psRowSt_${idx}`);
+          if (stEl) stEl.textContent = "⏳ 传输中";
+          updateProg(it.name);
+          try {
+            const r = await fetch("/api/pc-gallery-sync/run", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ items: [{ path: it.path, album: it.album, borrowed_exif: it.borrowed_exif || {} }] }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.uploaded) throw new Error((d.errors && d.errors[0]) || d.detail || "失败");
+            it._uploading = false;
+            it._done = true;
+            pcSyncSelected.delete(idx);
+            okCnt += Number(d.uploaded || 1);
+            exifCnt += Number(d.exif_attached || 0);
+            const rowEl = $(`psRow_${idx}`);
+            if (rowEl) rowEl.classList.add("is-done");
+            if (stEl) stEl.textContent = d.exif_attached ? "✅ 已同步+借参" : "✅ 已同步";
+          } catch (_) {
+            it._uploading = false;
+            it._err = true;
+            failCnt += 1;
+            const rowEl = $(`psRow_${idx}`);
+            if (rowEl) rowEl.classList.add("is-err");
+            if (stEl) stEl.textContent = "❌ 失败";
+          }
+          done += 1;
+          updateProg("");
+        }
+      };
+
+      await Promise.all([worker(), worker()]);
+      pcSyncRunning = false;
+      $("pcSyncExpandCfgBtn").disabled = false;
+      $("pcSyncAbortBtn").disabled = true;
+      renderPcSyncList();
+
+      if (okCnt > 0) {
+        const exMsg = exifCnt ? `（自动借原片 EXIF ${exifCnt} 张）` : "";
+        const extra = pcSyncAbort ? "，已按要求中止剩余项" : (failCnt ? `，${failCnt} 张失败` : "");
+        $("pcSyncProgText").textContent = `✅ 同步完成：成功 ${okCnt} 张${exMsg}${extra}`;
+        showToast(`✅ 电脑已直传同步 ${okCnt} 张作品${exMsg}！`, 3400);
+        await loadGallery(true);
+        if (!pcSyncAbort && failCnt === 0) {
+          setTimeout(() => $("pcSyncMask").classList.remove("show"), 900);
+        }
+      } else {
+        $("pcSyncProgText").textContent = pcSyncAbort ? "⏹ 已中止同步" : "❌ 同步失败，请检查网络连接";
+      }
+    };
+
+    // ---- Before / After Interactive Comparison Slider + PC Original + HD Export ----
+    let cmpCurPhoto = null;
+    let cmpLeftSrc = "", cmpRightSrc = "", cmpLeftHiSrc = "", cmpRightHiSrc = "";
+    let cmpLeftName = "", cmpRightName = "", cmpLocalObjUrl = "";
+    let cmpPct = 50;
+    let cmpReqToken = 0;
+    let cmpPartnerMap = new Map();
+    let cmpTopPcKey = "";
+    let cmpExpMode = "split";
+    let cmpExpBlob = null;
+    let cmpExpFilename = "before_after.jpg";
+    let cmpExpRenderToken = 0;
+
+    function pcOrigThumbUrl(pathStr, w, mtime, size) {
+      return `/api/pc-gallery-sync/thumb?path=${encodeURIComponent(pathStr)}&w=${w}&v=${mtime || 0}_${size || 0}`;
+    }
+
+    function setCmpSplit(pct) {
+      cmpPct = Math.max(2, Math.min(98, pct));
+      $("cmpLeftImg").style.clipPath = `inset(0 ${(100 - cmpPct).toFixed(2)}% 0 0)`;
+      $("cmpDivider").style.left = `${cmpPct.toFixed(2)}%`;
+      $("cmpHandle").style.left = `${cmpPct.toFixed(2)}%`;
+    }
+
+    function applyCmpImages() {
+      $("cmpLeftImg").src = cmpLeftSrc;
+      $("cmpRightImg").src = cmpRightSrc;
+      $("cmpLeftTag").textContent = `BEFORE · ${cmpLeftName}`;
+      $("cmpRightTag").textContent = `AFTER · ${cmpRightName}`;
+    }
+
+    function setCmpViewMode(isExport) {
+      $("cmpInteractiveView").classList.toggle("hidden", isExport);
+      $("cmpExportView").classList.toggle("hidden", !isExport);
+      $("cmpModalTitle").textContent = isExport
+        ? "📸 导出高清前后对比图"
+        : "⚖️ 修图前后对比（左右拖动滑杆）";
+    }
+
+    function selectCmpPartnerByKey(key, forceLeftBefore = true) {
+      const item = cmpPartnerMap.get(key);
+      if (!item || !cmpCurPhoto) return;
+      const hdW = viewerHdW();
+      const curSrc = galThumb(cmpCurPhoto, hdW);
+      const curHi = galThumb(cmpCurPhoto, 2048);
+      const putLeft = forceLeftBefore || item.isPc || item.isRaw || (item.mtime || 0) <= (cmpCurPhoto.mtime || 0);
+      if (putLeft) {
+        cmpLeftSrc = item.src; cmpLeftHiSrc = item.hiSrc; cmpLeftName = item.name;
+        cmpRightSrc = curSrc; cmpRightHiSrc = curHi; cmpRightName = cmpCurPhoto.name;
+      } else {
+        cmpLeftSrc = curSrc; cmpLeftHiSrc = curHi; cmpLeftName = cmpCurPhoto.name;
+        cmpRightSrc = item.src; cmpRightHiSrc = item.hiSrc; cmpRightName = item.name;
+      }
+      $("cmpPartnerSelect").value = key;
+      applyCmpImages();
+    }
+
+    function findBestComparePartner(curP) {
+      const others = G.photos.filter((x) => x.rel !== curP.rel);
+      if (!others.length) return { photo: null, exactRaw: false };
+      const stem = (curP.title || "").toLowerCase();
+      const baseStem = stem.replace(/[\s_\-]*(?:ps|edit|edited|final|copy|v\d+)$/i, "").replace(/^(_?dsc_?\d{4})\d$/, "$1");
+      // 1. Prefer exact same stem with RAW first, then any exact stem
+      let hit = others.find((x) => (x.title || "").toLowerCase() === stem && isRawPhoto(x));
+      if (hit) return { photo: hit, exactRaw: true };
+      hit = others.find((x) => (x.title || "").toLowerCase() === stem);
+      if (hit) return { photo: hit, exactRaw: false };
+      // 2. Prefix/base stem match (e.g. _DSC34021.jpg <-> _DSC3402.jpg)
+      hit = others.find((x) => {
+        const s2 = (x.title || "").toLowerCase();
+        const b2 = s2.replace(/[\s_\-]*(?:ps|edit|edited|final|copy|v\d+)$/i, "").replace(/^(_?dsc_?\d{4})\d$/, "$1");
+        return b2 && baseStem && (b2 === baseStem || s2.startsWith(baseStem) || baseStem.startsWith(s2));
+      });
+      if (hit) return { photo: hit, exactRaw: isRawPhoto(hit) };
+      // 3. Fallback to adjacent photo in current list
+      return { photo: G.filtered[G.viewerIdx + 1] || G.filtered[G.viewerIdx - 1] || others[0], exactRaw: false };
+    }
+
+    async function fetchPcCompareOriginals(curP, hasExactGalleryRaw, token) {
+      const bar = $("cmpPcBar");
+      const stEl = $("cmpPcStatus");
+      const jumpBtn = $("cmpUsePcOrigBtn");
+      bar.classList.remove("matched");
+      jumpBtn.classList.add("hidden");
+      cmpTopPcKey = "";
+      stEl.textContent = "🔍 正在电脑修图目录查找同名原片...";
+      try {
+        const qs = new URLSearchParams({ name: curP.name || "", size: String(curP.size || 0) });
+        const r = await fetch(`/api/pc-gallery-sync/find-original?${qs.toString()}`, { credentials: "same-origin" });
+        if (token !== cmpReqToken) return;
+        if (!r.ok) {
+          stEl.textContent = "☁️ 电脑当前未在线（可直接对比画廊照片或选本地图）";
+          return;
+        }
+        const d = await r.json();
+        if (token !== cmpReqToken) return;
+        if (!d || !d.pc_online) {
+          stEl.textContent = "☁️ 电脑当前未在线（可直接对比画廊照片或选本地图）";
+          return;
+        }
+        const matches = Array.isArray(d.matches) ? d.matches : [];
+        if (!matches.length) {
+          stEl.textContent = `💻 电脑在线 · 未在 ${d.root || "修图目录"} 找到同名原片`;
+          return;
+        }
+        const hdW = viewerHdW();
+        const sel = $("cmpPartnerSelect");
+        const oldGrp = sel.querySelector("optgroup[data-pc-orig='1']");
+        if (oldGrp) oldGrp.remove();
+        const grp = document.createElement("optgroup");
+        grp.dataset.pcOrig = "1";
+        grp.label = `💻 电脑原片直连（${d.root || "本地目录"} · 只读）`;
+        matches.forEach((m, i) => {
+          const key = `pc::${m.path}`;
+          const rec = {
+            kind: "pc",
+            isPc: true,
+            isRaw: !!m.is_raw,
+            mtime: m.mtime || 0,
+            name: m.name,
+            rel: m.rel || m.name,
+            size: m.size || 0,
+            src: pcOrigThumbUrl(m.path, hdW, m.mtime, m.size),
+            hiSrc: pcOrigThumbUrl(m.path, 2048, m.mtime, m.size),
+          };
+          cmpPartnerMap.set(key, rec);
+          if (i === 0) cmpTopPcKey = key;
+          const opt = document.createElement("option");
+          opt.value = key;
+          opt.textContent = `💻 ${m.rel || m.name}${m.is_raw ? " [RAW原片]" : " [原图]"} (${fmtSize(m.size || 0)})`;
+          grp.appendChild(opt);
+        });
+        sel.insertBefore(grp, sel.firstChild);
+
+        const topM = matches[0];
+        bar.classList.add("matched");
+        if (!hasExactGalleryRaw && cmpTopPcKey) {
+          selectCmpPartnerByKey(cmpTopPcKey, true);
+          stEl.textContent = `💻 已直连电脑原片：${topM.rel || topM.name}${topM.is_raw ? " · RAW" : ""} (${fmtSize(topM.size || 0)})`;
+        } else {
+          stEl.textContent = `💻 电脑另找到 ${matches.length} 个原片：${topM.name}`;
+          jumpBtn.classList.remove("hidden");
+        }
+      } catch (_) {
+        if (token !== cmpReqToken) return;
+        stEl.textContent = "☁️ 电脑当前未在线（可直接对比画廊照片或选本地图）";
+      }
+    }
+
+    function openCompareModal() {
+      const curP = G.filtered[G.viewerIdx];
+      if (!curP) return;
+      if (G.slideOn) stopSlideshow();
+      cmpCurPhoto = curP;
+      cmpReqToken += 1;
+      const myToken = cmpReqToken;
+      setCmpViewMode(false);
+      cmpPartnerMap = new Map();
+      const { photo: partner, exactRaw } = findBestComparePartner(curP);
+      const hdW = viewerHdW();
+      const sel = $("cmpPartnerSelect");
+      const others = G.photos.filter((x) => x.rel !== curP.rel);
+
+      others.forEach((x) => {
+        cmpPartnerMap.set(`gal::${x.rel}`, {
+          kind: "gal",
+          isPc: false,
+          isRaw: isRawPhoto(x),
+          mtime: x.mtime || 0,
+          name: x.name,
+          src: galThumb(x, hdW),
+          hiSrc: galThumb(x, 2048),
+        });
+      });
+
+      if (others.length) {
+        const optsHtml = others.map((x) =>
+          `<option value="${esc("gal::" + x.rel)}"${partner && x.rel === partner.rel ? " selected" : ""}>对比：${esc(x.name)}${isRawPhoto(x) ? " [RAW]" : ""}</option>`
+        ).join("");
+        sel.innerHTML = `<optgroup label="☁️ 画廊照片">${optsHtml}</optgroup>`;
+      } else {
+        sel.innerHTML = `<option value="">（画廊暂无其他照片，正在找电脑原片或选本地图）</option>`;
+      }
+
+      if (partner) {
+        selectCmpPartnerByKey(`gal::${partner.rel}`, false);
+      } else {
+        const s = galThumb(curP, hdW), hi = galThumb(curP, 2048);
+        cmpLeftSrc = s; cmpLeftHiSrc = hi; cmpLeftName = curP.name;
+        cmpRightSrc = s; cmpRightHiSrc = hi; cmpRightName = curP.name;
+        applyCmpImages();
+      }
+      setCmpSplit(50);
+      $("compareMask").classList.add("show");
+      // Non-blocking PC original auto-discovery
+      fetchPcCompareOriginals(curP, exactRaw, myToken);
+    }
+
+    function closeCompareModal() {
+      cmpReqToken += 1;
+      cmpExpRenderToken += 1;
+      $("compareMask").classList.remove("show");
+      setCmpViewMode(false);
+      if (cmpLocalObjUrl) { URL.revokeObjectURL(cmpLocalObjUrl); cmpLocalObjUrl = ""; }
+    }
+
+    function loadCmpImg(src, fallbackSrc) {
+      return new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => {
+          if (fallbackSrc && fallbackSrc !== src) {
+            const im2 = new Image();
+            im2.onload = () => resolve(im2);
+            im2.onerror = () => reject(new Error("图片加载失败"));
+            im2.src = fallbackSrc;
+          } else {
+            reject(new Error("图片加载失败"));
+          }
+        };
+        im.src = src;
+      });
+    }
+
+    function drawCoverInRect(ctx, img, dx, dy, dw, dh) {
+      const iw = img.naturalWidth || img.width || 1;
+      const ih = img.naturalHeight || img.height || 1;
+      const arImg = iw / ih;
+      const arDst = dw / dh;
+      if (Math.abs(arImg - arDst) / arDst < 0.025) {
+        ctx.drawImage(img, dx, dy, dw, dh);
+        return;
+      }
+      let sx = 0, sy = 0, sw = iw, sh = ih;
+      if (arImg > arDst) {
+        sw = ih * arDst;
+        sx = (iw - sw) / 2;
+      } else {
+        sh = iw / arDst;
+        sy = (ih - sh) / 2;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    }
+
+    function drawRoundRectPath(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+    }
+
+    function drawCmpBadge(ctx, text, x, y, alignRight, scale) {
+      const fs = Math.round(24 * scale);
+      ctx.save();
+      ctx.font = `700 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif`;
+      const tw = ctx.measureText(text).width;
+      const px = Math.round(18 * scale);
+      const bh = Math.round(44 * scale);
+      const bw = Math.round(tw + px * 2);
+      const bx = alignRight ? (x - bw) : x;
+      drawRoundRectPath(ctx, bx, y, bw, bh, bh / 2);
+      ctx.fillStyle = "rgba(10, 10, 14, 0.72)";
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, Math.round(1.5 * scale));
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      ctx.fillText(text, bx + px, y + bh / 2 + 1);
+      ctx.restore();
+    }
+
+    function buildCmpExifParts(p) {
+      const ex = (p && p.exif) || {};
+      const cam = String(ex.model || "").trim();
+      const lens = String(ex.lens || "").trim();
+      const dt = String(ex.taken_at || "").trim();
+      const params = [ex.focal, ex.fnumber, ex.exposure, ex.iso].filter(Boolean).join("  ·  ");
+      return {
+        title: cam || "DARKROOM · BEFORE / AFTER",
+        sub: [lens, dt].filter(Boolean).join("  ·  ") || `${cmpLeftName}  →  ${cmpRightName}`,
+        right: params || `${cmpLeftName}  →  ${cmpRightName}`,
+      };
+    }
+
+    async function renderCompareExport() {
+      const token = ++cmpExpRenderToken;
+      const mode = cmpExpMode;
+      const showLabels = $("cmpExpLabelChk").checked;
+      const showExif = $("cmpExpExifChk").checked;
+      const loadEl = $("cmpExpLoading");
+      const imgEl = $("cmpExpPreviewImg");
+      loadEl.textContent = "正在拉取高清画质并合成对比图...";
+      loadEl.classList.remove("hidden");
+      imgEl.classList.add("hidden");
+      $("cmpExpShareBtn").classList.add("hidden");
+      cmpExpBlob = null;
+
+      try {
+        const [leftIm, rightIm] = await Promise.all([
+          loadCmpImg(cmpLeftHiSrc || cmpLeftSrc, cmpLeftSrc),
+          loadCmpImg(cmpRightHiSrc || cmpRightSrc, cmpRightSrc),
+        ]);
+        if (token !== cmpExpRenderToken) return;
+
+        const lw = leftIm.naturalWidth || leftIm.width || 1200;
+        const lh = leftIm.naturalHeight || leftIm.height || 800;
+        const rw = rightIm.naturalWidth || rightIm.width || 1200;
+        const rh = rightIm.naturalHeight || rightIm.height || 800;
+
+        let photoBoxW = 0, photoBoxH = 0, pad = 0, gutter = 0, footerH = 0;
+        let lRect = null, rRect = null;
+
+        if (mode === "split") {
+          const maxLong = 2048;
+          const s = Math.min(maxLong / Math.max(rw, rh), 2.0);
+          photoBoxW = Math.max(720, Math.round(rw * s));
+          photoBoxH = Math.max(540, Math.round(rh * s));
+          pad = showExif ? Math.round(Math.min(photoBoxW, photoBoxH) * 0.028) : 0;
+        } else if (mode === "side") {
+          const arL = lw / lh;
+          const arR = rw / rh;
+          let targetH = Math.min(1440, Math.max(lh, rh));
+          let wL = Math.round(targetH * arL);
+          let wR = Math.round(targetH * arR);
+          gutter = Math.round(Math.max(12, targetH * 0.016));
+          if (wL + wR + gutter > 2400) {
+            const sc = (2400 - gutter) / (wL + wR);
+            targetH = Math.round(targetH * sc);
+            wL = Math.round(targetH * arL);
+            wR = Math.round(targetH * arR);
+          }
+          photoBoxW = wL + gutter + wR;
+          photoBoxH = targetH;
+          pad = Math.round(Math.max(24, photoBoxW * 0.022));
+          lRect = { x: pad, y: pad, w: wL, h: targetH };
+          rRect = { x: pad + wL + gutter, y: pad, w: wR, h: targetH };
+        } else {
+          // stack (top/bottom)
+          const arL = lw / lh;
+          const arR = rw / rh;
+          const targetW = Math.min(1680, Math.max(960, Math.max(lw, rw)));
+          let hL = Math.round(targetW / arL);
+          let hR = Math.round(targetW / arR);
+          gutter = Math.round(Math.max(12, targetW * 0.014));
+          if (hL + hR + gutter > 2800) {
+            const sc = (2800 - gutter) / (hL + hR);
+            hL = Math.round(hL * sc);
+            hR = Math.round(hR * sc);
+          }
+          photoBoxW = targetW;
+          photoBoxH = hL + gutter + hR;
+          pad = Math.round(Math.max(24, targetW * 0.026));
+          lRect = { x: pad, y: pad, w: targetW, h: hL };
+          rRect = { x: pad, y: pad + hL + gutter, w: targetW, h: hR };
+        }
+
+        const totalW = photoBoxW + pad * 2;
+        const uiScale = Math.max(0.78, Math.min(1.35, totalW / 1500));
+        footerH = showExif ? Math.round(108 * uiScale) : 0;
+        const totalH = photoBoxH + pad * 2 + footerH;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = totalW;
+        canvas.height = totalH;
+        const ctx = canvas.getContext("2d");
+
+        // Darkroom gallery backdrop
+        ctx.fillStyle = "#0d0d11";
+        ctx.fillRect(0, 0, totalW, totalH);
+
+        if (mode === "split") {
+          const px = pad, py = pad;
+          const splitX = px + Math.round((photoBoxW * cmpPct) / 100);
+          ctx.drawImage(rightIm, px, py, photoBoxW, photoBoxH);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(px, py, splitX - px, photoBoxH);
+          ctx.clip();
+          drawCoverInRect(ctx, leftIm, px, py, photoBoxW, photoBoxH);
+          ctx.restore();
+
+          // Crisp divider line with soft drop shadow
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.65)";
+          ctx.shadowBlur = Math.round(12 * uiScale);
+          ctx.fillStyle = "rgba(255,255,255,0.95)";
+          const lineW = Math.max(2, Math.round(3 * uiScale));
+          ctx.fillRect(splitX - Math.floor(lineW / 2), py, lineW, photoBoxH);
+          ctx.restore();
+
+          // Subtle center split handle indicator
+          const cy = py + photoBoxH / 2;
+          const hr = Math.round(22 * uiScale);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(splitX, cy, hr, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(14, 14, 18, 0.82)";
+          ctx.fill();
+          ctx.lineWidth = Math.max(2, Math.round(2.5 * uiScale));
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `800 ${Math.round(15 * uiScale)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("◀▶", splitX, cy + 1);
+          ctx.restore();
+
+          if (showLabels) {
+            const inset = Math.round(20 * uiScale);
+            if (cmpPct >= 18) drawCmpBadge(ctx, "BEFORE · 原片", px + inset, py + inset, false, uiScale);
+            if (cmpPct <= 82) drawCmpBadge(ctx, "AFTER · 成片", px + photoBoxW - inset, py + inset, true, uiScale);
+          }
+        } else {
+          ctx.drawImage(leftIm, lRect.x, lRect.y, lRect.w, lRect.h);
+          ctx.drawImage(rightIm, rRect.x, rRect.y, rRect.w, rRect.h);
+          if (showLabels) {
+            const inset = Math.round(18 * uiScale);
+            drawCmpBadge(ctx, "BEFORE · 原片", lRect.x + inset, lRect.y + inset, false, uiScale);
+            drawCmpBadge(ctx, "AFTER · 成片", rRect.x + rRect.w - inset, rRect.y + inset, true, uiScale);
+          }
+        }
+
+        if (showExif && footerH > 0) {
+          const fy = pad * 2 + photoBoxH;
+          const fxPad = Math.max(pad, Math.round(34 * uiScale));
+          const info = buildCmpExifParts(cmpCurPhoto);
+          // Subtle top hairline separator
+          ctx.fillStyle = "rgba(255,255,255,0.08)";
+          ctx.fillRect(fxPad, fy, totalW - fxPad * 2, Math.max(1, Math.round(1 * uiScale)));
+
+          // Red Leica accent dot + Camera title
+          const dotR = Math.round(5.5 * uiScale);
+          const titleY = fy + Math.round(footerH * 0.38);
+          const subY = fy + Math.round(footerH * 0.69);
+          ctx.beginPath();
+          ctx.arc(fxPad + dotR, titleY, dotR, 0, Math.PI * 2);
+          ctx.fillStyle = "#e11d2e";
+          ctx.fill();
+
+          const maxLeftW = Math.round((totalW - fxPad * 2) * 0.54);
+          const maxRightW = Math.round((totalW - fxPad * 2) * 0.43);
+
+          ctx.fillStyle = "#f5f5f7";
+          ctx.font = `700 ${Math.round(25 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif`;
+          ctx.textBaseline = "middle";
+          ctx.textAlign = "left";
+          ctx.fillText(info.title, fxPad + dotR * 2 + Math.round(12 * uiScale), titleY, maxLeftW);
+
+          ctx.fillStyle = "rgba(235,235,245,0.56)";
+          ctx.font = `500 ${Math.round(18 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif`;
+          ctx.fillText(info.sub, fxPad, subY, maxLeftW);
+
+          // Right EXIF strip
+          ctx.fillStyle = "rgba(245,245,247,0.88)";
+          ctx.font = `600 ${Math.round(20 * uiScale)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+          ctx.textAlign = "right";
+          ctx.fillText(info.right, totalW - fxPad, fy + Math.round(footerH * 0.52), maxRightW);
+        }
+
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.93);
+        const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.93));
+        if (token !== cmpExpRenderToken) return;
+        cmpExpBlob = blob;
+        const baseTitle = ((cmpCurPhoto && cmpCurPhoto.title) || "photo").replace(/[^\w\u4e00-\u9fa5-]+/g, "_");
+        cmpExpFilename = `${baseTitle}_compare_${mode}.jpg`;
+
+        imgEl.src = dataUrl;
+        imgEl.classList.remove("hidden");
+        loadEl.classList.add("hidden");
+        $("cmpExpMetaHint").textContent = `📐 ${totalW} × ${totalH} · ${fmtSize(blob ? blob.size : 0)} · 手机端可长按图片存相册`;
+
+        const canShare = Boolean(navigator.share && blob);
+        $("cmpExpShareBtn").classList.toggle("hidden", !canShare);
+        $("cmpExpSaveBtn").classList.toggle("hidden", IS_IOS_PWA && canShare);
+      } catch (err) {
+        if (token !== cmpExpRenderToken) return;
+        loadEl.textContent = `❌ 生成失败：${err.message || "图片加载失败"}`;
+      }
+    }
+
+    $("viewerCompareBtn").onclick = openCompareModal;
+    $("closeCompareBtn").onclick = closeCompareModal;
+    $("compareMask").onclick = (e) => { if (e.target === $("compareMask")) closeCompareModal(); };
+    $("cmpPartnerSelect").addEventListener("change", () => {
+      const val = $("cmpPartnerSelect").value;
+      if (!val || !cmpPartnerMap.has(val)) return;
+      selectCmpPartnerByKey(val, true);
+    });
+    $("cmpUsePcOrigBtn").onclick = () => {
+      if (!cmpTopPcKey) return;
+      selectCmpPartnerByKey(cmpTopPcKey, true);
+      $("cmpUsePcOrigBtn").classList.add("hidden");
+      showToast("💻 已切换到电脑本地原片", 1600);
+    };
+    $("cmpSwapBtn").onclick = () => {
+      [cmpLeftSrc, cmpRightSrc] = [cmpRightSrc, cmpLeftSrc];
+      [cmpLeftHiSrc, cmpRightHiSrc] = [cmpRightHiSrc, cmpLeftHiSrc];
+      [cmpLeftName, cmpRightName] = [cmpRightName, cmpLeftName];
+      applyCmpImages();
+    };
+    $("cmpPickLocalBtn").onclick = () => $("cmpLocalFileInput").click();
+    $("cmpLocalFileInput").addEventListener("change", () => {
+      const f = $("cmpLocalFileInput").files && $("cmpLocalFileInput").files[0];
+      $("cmpLocalFileInput").value = "";
+      if (!f) return;
+      if (cmpLocalObjUrl) URL.revokeObjectURL(cmpLocalObjUrl);
+      cmpLocalObjUrl = URL.createObjectURL(f);
+      cmpLeftSrc = cmpLocalObjUrl;
+      cmpLeftHiSrc = cmpLocalObjUrl;
+      cmpLeftName = f.name;
+      applyCmpImages();
+    });
+
+    $("cmpOpenExportBtn").onclick = () => {
+      setCmpViewMode(true);
+      renderCompareExport();
+    };
+    $("cmpExpBackBtn").onclick = () => setCmpViewMode(false);
+    $("cmpExpModePills").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cmp-mode]");
+      if (!btn) return;
+      cmpExpMode = btn.dataset.cmpMode || "split";
+      $("cmpExpModePills").querySelectorAll("[data-cmp-mode]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.cmpMode === cmpExpMode);
+      });
+      renderCompareExport();
+    });
+    $("cmpExpLabelChk").addEventListener("change", renderCompareExport);
+    $("cmpExpExifChk").addEventListener("change", renderCompareExport);
+    $("cmpExpSaveBtn").onclick = () => {
+      if (!cmpExpBlob) return;
+      triggerBlobSave(cmpExpBlob, cmpExpFilename);
+      showToast(`✅ 已保存对比图：${cmpExpFilename}`, 2000);
+    };
+    $("cmpExpShareBtn").onclick = async () => {
+      if (!cmpExpBlob) return;
+      const ok = await shareFileNative(cmpExpBlob, cmpExpFilename);
+      if (!ok) {
+        triggerBlobSave(cmpExpBlob, cmpExpFilename);
+        showToast("已转为下载，或直接长按预览图存相册", 2200);
+      }
+    };
+
+    let cmpDragging = false;
+    const updateCmpFromClientX = (clientX) => {
+      const rect = $("cmpStage").getBoundingClientRect();
+      if (!rect.width) return;
+      setCmpSplit(((clientX - rect.left) / rect.width) * 100);
+    };
+    $("cmpStage").addEventListener("pointerdown", (e) => {
+      cmpDragging = true;
+      try { $("cmpStage").setPointerCapture(e.pointerId); } catch (_) {}
+      updateCmpFromClientX(e.clientX);
+    });
+    $("cmpStage").addEventListener("pointermove", (e) => {
+      if (!cmpDragging) return;
+      e.preventDefault();
+      updateCmpFromClientX(e.clientX);
+    });
+    $("cmpStage").addEventListener("pointerup", () => { cmpDragging = false; });
+    $("cmpStage").addEventListener("pointercancel", () => { cmpDragging = false; });
+
     if (!hydrateGalleryFromCache()) {
       $("galApp").classList.remove("hidden");
       $("masonryWrap").innerHTML = `<div class="gal-skel-grid">${Array.from({ length: 8 }, () => '<div class="gal-skel-card"></div>').join("")}</div>`;
     }
     loadGallery();
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
   </script>
 </body>
 </html>

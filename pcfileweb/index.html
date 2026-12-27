@@ -7313,12 +7313,152 @@
       $("fileInput").click();
     });
 
+    const DRIVE_CHUNK_THRESHOLD = 8 * 1024 * 1024;
+    const DRIVE_CHUNK_SIZE = 4 * 1024 * 1024;
+
+    async function runChunkedUploadBatch(files, targetDir, targetLabel) {
+      const live = $("uploadLiveWrap");
+      const totalBytes = files.reduce((s, f) => s + Math.max(1, f.size || 0), 0);
+      let completedFilesBytes = 0;
+      let okCnt = 0;
+      let resumedAny = false;
+      let lastResDir = "";
+      const samples = [{ t: performance.now(), b: 0 }];
+      let lastUiTs = 0;
+
+      const fmtSpd = (bps) => {
+        if (!isFinite(bps) || bps <= 0) return "";
+        return bps >= 1048576 ? `${(bps / 1048576).toFixed(2)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+      };
+
+      const renderLive = (curBytes, curName, extraTag, force = false) => {
+        const now = performance.now();
+        if (!force && now - lastUiTs < 120) return;
+        lastUiTs = now;
+        const doneAll = Math.min(totalBytes, completedFilesBytes + curBytes);
+        samples.push({ t: now, b: doneAll });
+        while (samples.length > 2 && now - samples[0].t > 2500) samples.shift();
+        const dt = (now - samples[0].t) / 1000;
+        const db = doneAll - samples[0].b;
+        const spd = dt >= 0.45 && db > 0 ? ` · ⚡ ${fmtSpd(db / dt)}` : "";
+        const pct = Math.min(99, Math.max(1, Math.round((doneAll / totalBytes) * 100)));
+        if (live) {
+          live.classList.remove("hidden");
+          live.innerHTML = `<div class="upload-live-card"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🧩 ${extraTag || "分片续传"}「${esc(curName)}」→ ${esc(targetLabel)}</span><span style="flex-shrink:0;">${pct}%${spd}</span></div><div class="mini-bar"><div class="mini-bar-fill" style="width:${pct}%"></div></div></div>`;
+        }
+      };
+
+      try {
+        for (let fi = 0; fi < files.length; fi++) {
+          const f = files[fi];
+          const fSize = f.size || 0;
+          const totalChunks = Math.max(1, Math.ceil(fSize / DRIVE_CHUNK_SIZE));
+          const initD = await api("/api/upload-chunk/init", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              target_dir: targetDir,
+              filename: f.name,
+              total_size: fSize,
+              chunk_size: DRIVE_CHUNK_SIZE,
+              total_chunks: totalChunks,
+              file_mtime: String(f.lastModified || 0),
+              is_gallery: false,
+            }),
+          });
+          const uid = initD.upload_id;
+          const scope = initD.dest_scope || (String(targetDir || "").startsWith("cloud://") ? "cloud" : "pc");
+          const doneSet = new Set(initD.uploaded_chunks || []);
+          let fileDone = 0;
+          doneSet.forEach((ci) => {
+            fileDone += Math.min(DRIVE_CHUNK_SIZE, Math.max(0, fSize - ci * DRIVE_CHUNK_SIZE));
+          });
+          let tag = "分片上传";
+          if (initD.resumed && fileDone > 0) {
+            resumedAny = true;
+            tag = `断点续传(已恢复${Math.round((fileDone / Math.max(1, fSize)) * 100)}%)`;
+            showToast(`⚡ 已恢复断点：${f.name} 从 ${Math.round((fileDone / Math.max(1, fSize)) * 100)}% 继续`, 2400);
+          }
+          renderLive(fileDone, f.name, tag, true);
+
+          for (let ci = 0; ci < totalChunks; ci++) {
+            if (doneSet.has(ci)) continue;
+            const st = ci * DRIVE_CHUNK_SIZE;
+            const ed = Math.min(fSize, st + DRIVE_CHUNK_SIZE);
+            const blob = f.slice(st, ed);
+            let partOk = false;
+            let lastErr = null;
+            for (let tries = 0; tries < 3; tries++) {
+              try {
+                await new Promise((resolve, reject) => {
+                  const xhr = new XMLHttpRequest();
+                  xhr.open("POST", `/api/upload-chunk/part?upload_id=${encodeURIComponent(uid)}&index=${ci}&scope=${encodeURIComponent(scope)}`);
+                  xhr.upload.onprogress = (ev) => {
+                    if (ev.lengthComputable) renderLive(fileDone + ev.loaded, f.name, tag, false);
+                  };
+                  xhr.onload = () => {
+                    if (xhr.status === 200) resolve();
+                    else {
+                      let m = `HTTP ${xhr.status}`;
+                      try { m = JSON.parse(xhr.responseText).detail || m; } catch (_) {}
+                      reject(new Error(m));
+                    }
+                  };
+                  xhr.onerror = () => reject(new Error("网络波动，准备重试当前分片"));
+                  xhr.send(blob);
+                });
+                partOk = true;
+                break;
+              } catch (err) {
+                lastErr = err;
+                renderLive(fileDone, f.name, `第${tries + 1}次重试分片#${ci + 1}`, true);
+                await new Promise((r) => setTimeout(r, 800 * (tries + 1)));
+              }
+            }
+            if (!partOk) throw lastErr || new Error(`分片 #${ci + 1} 上传失败（已保存进度，重选该文件可断点续传）`);
+            fileDone += (ed - st);
+            renderLive(fileDone, f.name, tag, false);
+          }
+
+          renderLive(fSize, f.name, "合并校验中", true);
+          const fin = await api("/api/upload-chunk/finish", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ upload_id: uid, scope }),
+          });
+          lastResDir = fin.upload_dir || targetDir;
+          okCnt += 1;
+          completedFilesBytes += Math.max(1, fSize);
+        }
+        invalidateDirCache();
+        showToast(`✅ 已${resumedAny ? "断点续传并" : ""}上传 ${okCnt} 个文件到「${targetLabel}」`, 3000);
+        if (state.activeTab === "activity") loadActivityTab();
+        else refreshActivityBadge();
+        if (state.activeTab === "files" && state.currentPath && !state.isSearchMode &&
+            state.currentPath.toLowerCase() === (lastResDir || targetDir || "").toLowerCase()) {
+          openDir(state.currentPath);
+        }
+      } catch (err) {
+        showToast(`❌ ${err.message}（再次选同一文件可断点续传）`, 4200);
+      } finally {
+        $("fileInput").value = "";
+        if (live) live.classList.add("hidden");
+      }
+    }
+
     $("fileInput").addEventListener("change", async () => {
       const files = Array.from($("fileInput").files || []);
       if (!files.length) return;
       const targetDir = state.pendingUploadDir || state.uploadDir || "";
       const targetLabel = targetDir ? (targetDir.replace(/[\\\/]+$/, "").split(/[\\\/]/).pop() || targetDir) : "手机上传";
       const tryDirect = _canDirectTransfer(targetDir);
+      const hasLargeFile = files.some((f) => (f.size || 0) > DRIVE_CHUNK_THRESHOLD);
+
+      // 大文件（>8MB）在不走局域网直连或大于 64MB 时，自动启用 4MB 分片断点续传
+      if (hasLargeFile && (!tryDirect || files.some((f) => (f.size || 0) > 64 * 1024 * 1024))) {
+        await runChunkedUploadBatch(files, targetDir, targetLabel);
+        return;
+      }
 
       const runUpload = async (directUrl, allowFallback) => {
         const form = new FormData();
@@ -7343,6 +7483,7 @@
           $("fileInput").value = "";
           if ($("uploadLiveWrap")) $("uploadLiveWrap").classList.add("hidden");
           if (xhr.status === 200) {
+            invalidateDirCache();
             const res = JSON.parse(xhr.responseText);
             const fname = res.folder_name || targetLabel;
             showToast(`✅ 已${isDirect ? "⚡直连" : ""}上传 ${res.saved.length} 个文件到「${fname}」`);
@@ -7356,7 +7497,8 @@
             state.directFast = false;
             state.directMode = "gateway";
             setOnlineState(true);
-            runUpload("", false);
+            if (hasLargeFile) runChunkedUploadBatch(files, targetDir, targetLabel);
+            else runUpload("", false);
           } else {
             let errMsg = "上传失败，请重试";
             try { const d = JSON.parse(xhr.responseText); if (d.detail) errMsg = d.detail; } catch {}
@@ -7369,7 +7511,8 @@
             state.directMode = "gateway";
             setOnlineState(true);
             showToast("已自动切回云端网关继续上传...", 2000);
-            runUpload("", false);
+            if (hasLargeFile) runChunkedUploadBatch(files, targetDir, targetLabel);
+            else runUpload("", false);
             return;
           }
           $("fileInput").value = "";
@@ -8165,6 +8308,12 @@
         showLogin();
       }
     })();
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
   </script>
 </body>
 </html>

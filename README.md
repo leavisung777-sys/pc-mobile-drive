@@ -9,8 +9,8 @@
 ## 🎯 你能用它做什么？
 
 - **随时拿电脑文件**：手机浏览器直接打开电脑磁盘与常用目录（桌面、下载、文档等），支持搜索、首页置顶高频单文件、**NEF/RAW 与非 NEF 格式分组**、相册按年月时间轴分组，以及免下载在线预览（图片双指缩放与跟手滑图、**零依赖 Nikon `.NEF` / RAW 预览**、视频/音频、PDF、Word `.docx`、Excel `.xlsx` 多 Sheet 表格、Markdown、CSV、代码高亮、长文档页内找词高亮）。
-- **内置私人暗房摄影画廊（`/gallery`）**：专为摄影爱好者打造的独立展馆页面（搭配云端备用端即可 24 小时独立访问），支持原比例无裁剪瀑布流 / 时间轴 / 按格式视图、实时 RGB 暗房直方图与 5 色取色卡、**6 套创意 EXIF 参数水印分享图**（弥散悬浮、胶片齿孔、电影台词、东方竖排红印、拍立得、经典徕卡）、缺失 EXIF 照片 **4 合 1 参数吸管补全**（视觉指纹相似匹配 + 3ms 纯前端本地原图提参无需上传）、幻灯片自动展映与个人摄影数据统计舱。
-- **极速响应与多层缓存**：支持 `localStorage` 首屏秒开 + `ETag / 304` 静默校验、云端 24MB 缩略图内存 LRU、本地 SSD 缩略图缓存、目录 30 秒秒切缓存、移动端自适应 `480px / 180px` WebP 省流缩略图与双向大图预加载。
+- **内置私人暗房摄影画廊（`/gallery`）**：专为摄影爱好者打造的独立展馆页面（搭配云端备用端即可 24 小时独立访问），支持原比例无裁剪瀑布流 / 时间轴 / 按格式视图、实时 RGB 暗房直方图与 5 色取色卡、**10 套创意 EXIF 参数水印模板 + 比例画幅（auto / 3:4 / 1:1）+ 批量水印导出**、**电脑修图目录一键增量同步工作台**（可视化文件夹浏览器、自动按子目录分影集、跨影集去重、PS 无参成片自动借用同名原片 EXIF、双通道实时进度）、**修图前后对比滑杆**（直连电脑本地原片免上传对比 + 滑杆拼接/左右并排/上下拼接 3 模式高清对比图导出）、缺失 EXIF 照片 **4 合 1 参数吸管补全**、幻灯片自动展映与个人摄影数据统计舱。
+- **极速响应、断点续传与多层缓存**：支持 `localStorage` 首屏秒开 + `ETag / 304` 静默校验、PWA Service Worker 离线壳缓存、大文件 **4MB 分片断点续传**、云端 24MB 缩略图内存 LRU、本地 SSD 缩略图缓存、目录 30 秒秒切缓存、移动端自适应 `480px / 180px` WebP 省流缩略图与双向大图预加载。
 - **压缩包免下载浏览 & 笔记轻编辑**：点开 `.zip` 即可在线查看目录、单文件预览/提取或安全解压（防 Zip Slip）；支持在手机上直接新建和编辑 `.md` / `.txt` / 代码文本。
 - **手机文件回传与同 Wi-Fi 自动加速**：支持批量上传到电脑指定目录，兼容 iPhone Safari / Chrome / Edge / Firefox 及 Android 主流浏览器；搭配 Tailscale `serve` 时自动探测同 Wi-Fi 局域网直连加速，出门 5G 自动走云端网关。
 - **添加到手机主屏幕当 App 用**：支持 PWA，添加到桌面后全屏打开，体验接近原生 App。
@@ -106,11 +106,23 @@
 
 > 没有云服务器或不想折腾机器人的朋友，**可以完全忽略本节**，上面的核心网盘已经 100% 独立可用。
 
-### A. 搭配轻量云服务器实现「电脑关机不白屏」
-如果你有一台 Linux 云服务器，可以部署 `pcfileweb/cloud_fs_standby.py` 作为离线备用端：
-1. 参考 `deploy/cloud-fs.service.example` 在云服务器上运行 `cloud_fs_standby.py`（记得通过环境变量 `CLOUD_FS_TOKEN` 设置强密钥）。
-2. 参考 `deploy/nginx_gateway.conf.example` 配置 Nginx 主备反向代理：电脑在线时转发到电脑的 `Tailscale_IP:8090`，电脑关机时自动无缝切到云端备用页（`127.0.0.1:8091`）。
-3. 在云服务器上执行 `tailscale serve --bg 8090`，即可免费获得官方自动签发的 `https://你的主机名.xxxx.ts.net` 专属 HTTPS 域名。
+### A. 搭配轻量云服务器实现「电脑关机不白屏」与一键迁移
+如果你有一台 Linux 云服务器（Ubuntu 22.04/24.04 或 Debian 12+），可以直接使用内置的一键部署与迁移脚本：
+1. **全新服务器一键装机**：克隆仓库后执行：
+   ```bash
+   sudo bash deploy/deploy_server.sh --pc-ip <你的电脑Tailscale_IP>
+   ```
+   脚本会自动安装 Python3/Pillow/Nginx、配置 `cloud-fs.service` 和主备反代、拉起 `tailscale serve --bg --yes 8090` 免证书 HTTPS 并完成健康校验。
+2. **日后换服务器一键搬家**：
+   - 在旧服务器打包照片、摄影日记/补参元数据（`gallery_meta.json`）、登录配置与程序：
+     ```bash
+     sudo bash deploy/migrate_backup.sh
+     ```
+   - 把生成的 `darkroom_migration_*.tar.gz` 传到新服务器，一条命令原样恢复：
+     ```bash
+     sudo bash deploy/deploy_server.sh --backup /root/darkroom_migration_xxx.tar.gz
+     ```
+   - 最后把电脑 `pcfileweb/config.json` 里的 `cloud_fs_url` 改为新服务器的 Tailscale IP 即可。
 
 ### B. 搭配 AstrBot AI/QQ 机器人插件
 `astrbot_plugin_cloud_pc_assistant/` 是配套的 AstrBot 插件，支持在聊天窗口里直接发送指令远程截屏、同步剪贴板、双向传文件、网页总结、记账与学习卡片等。
@@ -162,7 +174,7 @@ pc-mobile-drive/
 │   ├── config.example.json             # 配置文件参考模板
 │   └── cloud_fs_standby.py             # 可选：云端离线备用与 24h 画廊服务
 ├── astrbot_plugin_cloud_pc_assistant/  # 可选：AstrBot 机器人联动插件
-├── deploy/                             # 可选：Nginx 主备反代、Systemd 与云端恢复脚本
+├── deploy/                             # 可选：一键迁移打包 (migrate_backup.sh)、一键部署 (deploy_server.sh)、Nginx 与 Systemd 模板
 ├── requirements.txt                    # Python 依赖清单
 ├── start.bat                           # Windows 一键启动脚本
 ├── start_silent.vbs                    # Windows 后台无黑框启动脚本

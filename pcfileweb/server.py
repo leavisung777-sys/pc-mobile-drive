@@ -7,6 +7,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -48,7 +49,100 @@ INDEX_HTML_PATH = BASE_DIR / "index.html"
 GALLERY_HTML_PATH = BASE_DIR / "gallery.html"
 THUMB_CACHE_DIR = BASE_DIR / ".thumb_cache"
 ZIP_TMP_DIR = BASE_DIR / ".zip_tmp"
+CHUNK_UPLOAD_DIR = BASE_DIR / ".upload_chunks"
+CHUNK_EXPIRE_SECONDS = 24 * 3600
+MAX_CHUNK_SIZE = 16 * 1024 * 1024
+MAX_TOTAL_CHUNKS = 2048
 UPLOAD_DIR = Path.home() / "Downloads" / "PCMobileDriveUploads"
+
+SW_JS_BYTES = r"""const SHELL_CACHE = 'pcmd-shell-v1';
+const THUMB_CACHE = 'pcmd-thumbs-v1';
+const MAX_THUMBS = 220;
+
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  e.waitUntil(
+    caches.open(SHELL_CACHE).then((c) =>
+      c.addAll(['/', '/gallery', '/manifest.json', '/apple-touch-icon.png?v=2']).catch(() => {})
+    )
+  );
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== THUMB_CACHE).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+async function trimThumbCache() {
+  try {
+    const c = await caches.open(THUMB_CACHE);
+    const keys = await c.keys();
+    if (keys.length > MAX_THUMBS) {
+      const over = keys.length - MAX_THUMBS;
+      for (let i = 0; i < over; i++) await c.delete(keys[i]);
+    }
+  } catch (_) {}
+}
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  const p = url.pathname;
+
+  if (p === '/apple-touch-icon.png' || p === '/login-bg.webp' || p === '/manifest.json' || p === '/favicon.ico') {
+    e.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        const hit = await cache.match(req);
+        const net = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
+        return hit || (await net) || new Response('', { status: 504 });
+      })
+    );
+    return;
+  }
+
+  if (p === '/' || p === '/gallery' || p === '/gallery/') {
+    e.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        const key = p === '/gallery/' ? '/gallery' : p;
+        const cached = await cache.match(key);
+        const netP = fetch(req, { cache: 'no-cache' })
+          .then((r) => { if (r && r.ok) cache.put(key, r.clone()); return r; })
+          .catch(() => null);
+        if (!cached) {
+          const r = await netP;
+          return r || new Response('Offline', { status: 503 });
+        }
+        let timer;
+        const winner = await Promise.race([
+          netP.then((r) => r || cached),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(cached), 380); }),
+        ]);
+        clearTimeout(timer);
+        return winner;
+      })
+    );
+    return;
+  }
+
+  if ((p === '/api/gallery/thumb' || p === '/api/thumb') && url.searchParams.get('v')) {
+    e.respondWith(
+      caches.open(THUMB_CACHE).then(async (cache) => {
+        const hit = await cache.match(req);
+        if (hit) return hit;
+        const r = await fetch(req);
+        if (r && r.ok) cache.put(req, r.clone()).then(trimThumbCache).catch(() => {});
+        return r;
+      })
+    );
+    return;
+  }
+});
+""".encode("utf-8")
 APP_VERSION = "2.2.0"
 SERVER_START_TS = time.time()
 SERVER_START_STR = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -2174,6 +2268,809 @@ async def api_gallery_auto_match_exif(
     if isinstance(body, dict) and isinstance(body.get("pairs"), list):
         _invalidate_local_gallery_cache()
     return res
+
+
+def _normalize_gallery_exif_dict(raw_meta: dict[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    cam = str(raw_meta.get("camera") or raw_meta.get("model") or "").strip()
+    cam = re.sub(r"^(NIKON CORPORATION)\s+(NIKON\b)", r"\2", cam, flags=re.I)
+    cam = re.sub(r"^(SONY)\s+(SONY\b|ILCE|DSC)", r"\2", cam, flags=re.I)
+    if cam:
+        out["model"] = cam[:80]
+    if raw_meta.get("lens"):
+        out["lens"] = str(raw_meta["lens"]).strip()[:80]
+    fl = raw_meta.get("focal") or raw_meta.get("focal_length")
+    if fl:
+        out["focal"] = str(fl).strip()[:40]
+    ap = raw_meta.get("fnumber") or raw_meta.get("aperture")
+    if ap:
+        out["fnumber"] = str(ap).strip()[:40]
+    sh = raw_meta.get("exposure") or raw_meta.get("shutter")
+    if sh:
+        out["exposure"] = str(sh).strip()[:40]
+    if raw_meta.get("iso"):
+        out["iso"] = str(raw_meta["iso"]).strip()[:40]
+    dt_raw = str(raw_meta.get("taken_at") or "").strip()
+    m_dt = re.match(r"(\d{4})[:.\-/](\d{2})[:.\-/](\d{2})(?:\s+(\d{2}):(\d{2}))?", dt_raw)
+    if m_dt:
+        out["taken_at"] = f"{m_dt.group(1)}.{m_dt.group(2)}.{m_dt.group(3)}"
+        if m_dt.group(4) and m_dt.group(5):
+            out["taken_time"] = f"{m_dt.group(4)}:{m_dt.group(5)}"
+    return out
+
+
+def _extract_gallery_exif_local(fpath: Path) -> dict[str, str]:
+    ext = fpath.suffix.lower()
+    try:
+        if ext in RAW_IMAGE_EXTS:
+            raw_m, _, _ = _parse_raw_tiff_meta_and_preview_loc(fpath)
+            return _normalize_gallery_exif_dict(raw_m)
+        with Image.open(fpath) as im:
+            meta = _extract_exif_meta(im)
+            return _normalize_gallery_exif_dict(meta)
+    except Exception:
+        return {}
+
+
+def _stem_lookup_keys(stem: str) -> list[str]:
+    s = (stem or "").strip().lower()
+    if not s:
+        return []
+    keys = [s]
+    # Handle common Photoshop export variants: _DSC34021 -> _DSC3402, _DSC3402_ps / _DSC3402-edit -> _DSC3402
+    cleaned = re.sub(r"[\s_\-]*(?:ps|edit|edited|final|copy|export|v\d+|修图|精修)$", "", s, flags=re.I)
+    if cleaned and cleaned not in keys:
+        keys.append(cleaned)
+    m_dsc = re.match(r"^(_?(?:dsc|img|pxl|r|z)_?\d{4})\d$", s)
+    if m_dsc and m_dsc.group(1) not in keys:
+        keys.append(m_dsc.group(1))
+    m_num = re.match(r"^([a-z_]*\d{4,5})[_\-\s].+$", s)
+    if m_num and m_num.group(1) not in keys:
+        keys.append(m_num.group(1))
+    return keys
+
+
+def _scan_pc_sync_candidates(
+    source_dir: Path,
+    exif_root: Path | None,
+    album: str,
+    include_raw: bool,
+    cloud_photos: list[dict[str, Any]],
+    auto_subalbum: bool = False,
+) -> dict[str, Any]:
+    gal_exts = ({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".avif"} | (RAW_IMAGE_EXTS if include_raw else set()))
+    target_alb = album or "默认画廊"
+    # Build cloud lookup by (album, name_lower) AND cross-album (name_lower, size) to prevent duplicate uploads
+    cloud_by_alb_name: dict[tuple[str, str], dict[str, Any]] = {}
+    cloud_by_name_size: dict[tuple[str, int], str] = {}
+    for cp in cloud_photos:
+        ca = str(cp.get("album") or "默认画廊")
+        cn = str(cp.get("name") or "").lower()
+        csz = int(cp.get("size") or 0)
+        cloud_by_alb_name[(ca, cn)] = cp
+        if cn and csz > 0:
+            cloud_by_name_size[(cn, csz)] = ca
+
+    # Build read-only EXIF source index (prefer RAW over JPG if same stem)
+    exif_sources: dict[str, Path] = {}
+    if exif_root and exif_root.is_dir():
+        exif_exts = RAW_IMAGE_EXTS | {".jpg", ".jpeg"}
+        scanned_ex = 0
+        for root_s, dirs, files in os.walk(exif_root):
+            dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")]
+            rp = Path(root_s)
+            for fn in files:
+                if fn.startswith("."):
+                    continue
+                fp = rp / fn
+                ex_l = fp.suffix.lower()
+                if ex_l not in exif_exts:
+                    continue
+                scanned_ex += 1
+                if scanned_ex > 5000:
+                    break
+                st_key = fp.stem.lower()
+                prev = exif_sources.get(st_key)
+                if prev is None or (ex_l in RAW_IMAGE_EXTS and prev.suffix.lower() not in RAW_IMAGE_EXTS):
+                    exif_sources[st_key] = fp
+            if scanned_ex > 5000:
+                break
+
+    items: list[dict[str, Any]] = []
+    skipped = 0
+    total_local = 0
+    src_resolved = source_dir.resolve()
+    for root_s, dirs, files in os.walk(source_dir):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")]
+        rp = Path(root_s)
+        try:
+            rel_dir_parts = rp.resolve().relative_to(src_resolved).parts
+        except Exception:
+            rel_dir_parts = ()
+        sub_folder = rel_dir_parts[0] if rel_dir_parts else ""
+        for fn in sorted(files):
+            if fn.startswith("."):
+                continue
+            fp = rp / fn
+            ext = fp.suffix.lower()
+            if ext not in gal_exts:
+                continue
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            if st.st_size <= 0:
+                continue
+            total_local += 1
+            if total_local > 400:
+                break
+            item_alb = target_alb
+            if auto_subalbum and sub_folder:
+                clean_sub = "".join("_" if c in '\\/:*?"<>|' else c for c in sub_folder).strip().strip(".")
+                if clean_sub:
+                    item_alb = clean_sub
+            existing = cloud_by_alb_name.get((item_alb, fn.lower()))
+            if existing and int(existing.get("size") or 0) == int(st.st_size):
+                skipped += 1
+                continue
+            # Also skip if exact same filename + exact same byte size already exists in any gallery album
+            if not existing and (fn.lower(), int(st.st_size)) in cloud_by_name_size:
+                skipped += 1
+                continue
+            status = "updated" if existing else "new"
+            native_ex = _extract_gallery_exif_local(fp)
+            has_native = bool(native_ex.get("model") or native_ex.get("focal") or native_ex.get("fnumber"))
+            borrowed_ex: dict[str, str] = {}
+            borrowed_from = ""
+            if not has_native and exif_sources:
+                for k in _stem_lookup_keys(fp.stem):
+                    cand_p = exif_sources.get(k)
+                    if cand_p and cand_p.resolve() != fp.resolve():
+                        b_ex = _extract_gallery_exif_local(cand_p)
+                        if b_ex.get("model") or b_ex.get("focal") or b_ex.get("fnumber"):
+                            borrowed_ex = b_ex
+                            borrowed_from = cand_p.name
+                            break
+            items.append({
+                "path": str(fp),
+                "name": fn,
+                "size": int(st.st_size),
+                "mtime": int(st.st_mtime),
+                "album": item_alb,
+                "sub_folder": sub_folder,
+                "status": status,
+                "is_raw": ext in RAW_IMAGE_EXTS,
+                "has_native_exif": has_native,
+                "native_exif": native_ex if has_native else {},
+                "borrowed_exif": borrowed_ex,
+                "borrowed_from": borrowed_from,
+            })
+        if total_local > 400:
+            break
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    return {
+        "ok": True,
+        "source_dir": str(source_dir),
+        "exif_root": str(exif_root) if exif_root else "",
+        "album": target_alb,
+        "auto_subalbum": auto_subalbum,
+        "total_local": total_local,
+        "skipped_count": skipped,
+        "items": items,
+    }
+
+
+@app.get("/api/pc-gallery-sync/config")
+async def api_gallery_pc_sync_config(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    def_src = str(CONFIG.get("gallery_sync_dir") or "").strip()
+    def_exif = str(CONFIG.get("gallery_exif_root") or "").strip()
+    if not def_src:
+        for cand in (Path.home() / "Pictures", Path.home() / "Desktop"):
+            if cand.is_dir():
+                def_src = str(cand)
+                break
+    if not def_exif:
+        for cand in (Path.home() / "Pictures",):
+            if cand.is_dir():
+                def_exif = str(cand)
+                break
+    quick_cands: list[str] = []
+    for cand in (
+        def_src,
+        str(Path.home() / "Pictures"),
+        str(Path.home() / "Desktop"),
+    ):
+        if cand and Path(cand).is_dir() and cand not in quick_cands:
+            quick_cands.append(cand)
+    return {
+        "ok": True,
+        "pc_online": True,
+        "source_dir": def_src,
+        "exif_root": def_exif,
+        "album": str(CONFIG.get("gallery_sync_album") or ""),
+        "auto_subalbum": bool(CONFIG.get("gallery_sync_auto_subalbum")),
+        "suggestions": quick_cands[:6],
+    }
+
+
+@app.get("/api/pc-gallery-sync/dirs")
+async def api_gallery_pc_sync_dirs(
+    path: str = Query(""),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    raw = (path or "").strip()
+    if not raw:
+        drives = _get_drives()
+        return {
+            "ok": True,
+            "path": "",
+            "parent": "",
+            "dirs": [{"name": d["name"], "path": d["path"]} for d in drives],
+        }
+    cur = _resolve_existing_path(raw)
+    if not cur.is_dir():
+        cur = cur.parent
+    parent_s = "" if cur.parent == cur else str(cur.parent)
+    dirs_out: list[dict[str, Any]] = []
+    app_res = BASE_DIR.resolve()
+    try:
+        for entry in sorted(cur.iterdir(), key=lambda x: x.name.lower()):
+            if not entry.is_dir():
+                continue
+            nl = entry.name.lower()
+            if nl.startswith(".") or nl in SKIP_LIST_NAMES:
+                continue
+            try:
+                if entry.resolve() == app_res:
+                    continue
+            except OSError:
+                continue
+            dirs_out.append({"name": entry.name, "path": str(entry)})
+            if len(dirs_out) >= 120:
+                break
+    except PermissionError:
+        pass
+    return {"ok": True, "path": str(cur), "parent": parent_s, "dirs": dirs_out}
+
+
+@app.get("/api/pc-gallery-sync/thumb")
+async def api_gallery_pc_sync_thumb(
+    path: str = Query(...),
+    w: int = Query(160, ge=80, le=2048),
+    v: str = Query(""),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> Response:
+    _require_auth(pcfileweb_session)
+    real = _resolve_existing_path(path)
+    if not real.is_file() or real.suffix.lower() not in THUMBNAILABLE_EXTS:
+        raise HTTPException(status_code=400, detail="不支持预览该本地文件")
+    async with _thumb_semaphore:
+        try:
+            thumb_path = await asyncio.to_thread(_build_thumbnail_sync, real, w)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"生成预览失败: {e}")
+    cc = "private, max-age=604800, immutable" if v else "private, max-age=86400"
+    return FileResponse(path=str(thumb_path), media_type="image/jpeg", headers={"Cache-Control": cc})
+
+
+_PC_ORIG_INDEX_CACHE: dict[str, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
+_PC_ORIG_INDEX_TTL = 45.0
+_EDITED_DIR_HINTS = ("after ps", "after_ps", "afterps", "export", "exports", "output", "成品", "成片", "精修", "修图后")
+
+
+def _get_pc_orig_index_sync(root: Path) -> dict[str, list[dict[str, Any]]]:
+    key = str(root.resolve())
+    now = time.time()
+    cached = _PC_ORIG_INDEX_CACHE.get(key)
+    if cached and (now - cached[0]) < _PC_ORIG_INDEX_TTL:
+        return cached[1]
+    idx: dict[str, list[dict[str, Any]]] = {}
+    allowed_exts = RAW_IMAGE_EXTS | {".jpg", ".jpeg", ".png", ".webp"}
+    root_res = root.resolve()
+    app_res = BASE_DIR.resolve()
+    scanned = 0
+    for root_s, dirs, files in os.walk(root_res):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d.lower() not in SKIP_LIST_NAMES]
+        rp = Path(root_s)
+        try:
+            if rp.resolve() == app_res:
+                dirs[:] = []
+                continue
+        except OSError:
+            continue
+        try:
+            rel_dir = str(rp.resolve().relative_to(root_res))
+        except Exception:
+            rel_dir = ""
+        rel_dir_l = rel_dir.lower()
+        in_edited = any(h in rel_dir_l for h in _EDITED_DIR_HINTS)
+        for fn in files:
+            if fn.startswith("."):
+                continue
+            fp = rp / fn
+            ext = fp.suffix.lower()
+            if ext not in allowed_exts:
+                continue
+            scanned += 1
+            if scanned > 8000:
+                break
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            if st.st_size <= 0:
+                continue
+            rel_p = fn if rel_dir in ("", ".") else f"{rel_dir}/{fn}"
+            rec = {
+                "name": fn,
+                "stem": fp.stem.lower(),
+                "ext": ext,
+                "path": str(fp),
+                "rel": rel_p.replace("\\", "/"),
+                "size": int(st.st_size),
+                "mtime": int(st.st_mtime),
+                "is_raw": ext in RAW_IMAGE_EXTS,
+                "in_edited": in_edited,
+            }
+            for k in _stem_lookup_keys(fp.stem):
+                idx.setdefault(k, []).append(rec)
+        if scanned > 8000:
+            break
+    if len(_PC_ORIG_INDEX_CACHE) > 6:
+        _PC_ORIG_INDEX_CACHE.clear()
+    _PC_ORIG_INDEX_CACHE[key] = (now, idx)
+    return idx
+
+
+def _find_pc_originals_sync(root: Path, filename: str, ref_size: int = 0) -> list[dict[str, Any]]:
+    idx = _get_pc_orig_index_sync(root)
+    fn_clean = Path(filename or "").name
+    stem_l = Path(fn_clean).stem.lower()
+    fn_l = fn_clean.lower()
+    lookup_keys = _stem_lookup_keys(Path(fn_clean).stem)
+    if not lookup_keys:
+        return []
+    seen: dict[str, dict[str, Any]] = {}
+    for ki, k in enumerate(lookup_keys):
+        for rec in idx.get(k, []):
+            p_str = rec["path"]
+            # Never match the exact same exported file against itself
+            if rec["name"].lower() == fn_l and (
+                (ref_size > 0 and rec["size"] == ref_size) or (rec["in_edited"] and not rec["is_raw"])
+            ):
+                continue
+            exact_stem = rec["stem"] == stem_l
+            score = 0
+            if rec["is_raw"]:
+                score = 100 if exact_stem else (90 if ki == 0 else 85)
+            elif not rec["in_edited"]:
+                score = 80 if exact_stem else 70
+            else:
+                score = 45 if exact_stem else 35
+            prev = seen.get(p_str)
+            if prev is None or score > prev["score"]:
+                seen[p_str] = {
+                    "name": rec["name"],
+                    "path": p_str,
+                    "rel": rec["rel"],
+                    "size": rec["size"],
+                    "mtime": rec["mtime"],
+                    "is_raw": rec["is_raw"],
+                    "in_edited": rec["in_edited"],
+                    "score": score,
+                }
+    ranked = sorted(seen.values(), key=lambda x: (-x["score"], not x["is_raw"], x["mtime"]))
+    return ranked[:8]
+
+
+@app.get("/api/pc-gallery-sync/find-original")
+async def api_gallery_pc_find_original(
+    name: str = Query(...),
+    size: int = Query(0, ge=0),
+    root: str = Query(""),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    raw_root = (root or str(CONFIG.get("gallery_exif_root") or "")).strip()
+    root_dir: Path | None = None
+    if raw_root:
+        try:
+            cand = _resolve_existing_path(raw_root)
+            if cand.is_dir() and cand.resolve() != BASE_DIR.resolve():
+                root_dir = cand
+        except HTTPException:
+            root_dir = None
+    if root_dir is None:
+        for cand in (Path.home() / "Pictures",):
+            if cand.is_dir():
+                root_dir = cand
+                break
+    if root_dir is None:
+        return {"ok": True, "pc_online": True, "root": "", "matches": []}
+    matches = await asyncio.to_thread(_find_pc_originals_sync, root_dir, name, size)
+    return {
+        "ok": True,
+        "pc_online": True,
+        "root": str(root_dir),
+        "matches": matches,
+    }
+
+
+@app.post("/api/pc-gallery-sync/scan")
+async def api_gallery_pc_sync_scan(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="无效请求")
+    raw_src = str(body.get("source_dir") or "").strip()
+    if not raw_src:
+        raise HTTPException(status_code=400, detail="请填写要扫描的电脑照片目录")
+    src_dir = _resolve_existing_path(raw_src)
+    if not src_dir.is_dir():
+        raise HTTPException(status_code=400, detail="指定路径不是文件夹")
+    if src_dir.resolve() == BASE_DIR.resolve():
+        raise HTTPException(status_code=403, detail="禁止扫描网盘程序目录")
+    raw_exif = str(body.get("exif_root") or "").strip()
+    exif_dir: Path | None = None
+    if raw_exif:
+        try:
+            cand = _resolve_existing_path(raw_exif)
+            if cand.is_dir() and cand.resolve() != BASE_DIR.resolve():
+                exif_dir = cand
+        except HTTPException:
+            exif_dir = None
+    raw_alb = str(body.get("album") or "").strip()
+    if raw_alb in ("默认画廊", "未分类"):
+        raw_alb = ""
+    clean_alb = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_alb).strip().strip(".")
+    include_raw = bool(body.get("include_raw"))
+    auto_subalbum = bool(body.get("auto_subalbum"))
+    # Remember user's preferred sync folders in config
+    CONFIG["gallery_sync_dir"] = str(src_dir)
+    CONFIG["gallery_exif_root"] = str(exif_dir) if exif_dir else ""
+    CONFIG["gallery_sync_album"] = clean_alb
+    CONFIG["gallery_sync_auto_subalbum"] = auto_subalbum
+    _save_config()
+
+    cloud_data = await _cloud_json("GET", "/api/gallery/list")
+    cloud_photos = cloud_data.get("photos") or []
+    return await asyncio.to_thread(_scan_pc_sync_candidates, src_dir, exif_dir, clean_alb, include_raw, cloud_photos, auto_subalbum)
+
+
+@app.post("/api/pc-gallery-sync/run")
+async def api_gallery_pc_sync_run(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="未选择要同步的照片")
+    base, tok = _cloud_fs_info()
+    sess = await _get_http_session()
+    uploaded = 0
+    exif_attached = 0
+    failed = 0
+    errors: list[str] = []
+
+    for it in items[:120]:
+        if not isinstance(it, dict):
+            continue
+        raw_p = str(it.get("path") or "").strip()
+        try:
+            fp = _resolve_existing_path(raw_p)
+            if not fp.is_file():
+                continue
+        except HTTPException as e:
+            failed += 1
+            errors.append(f"{Path(raw_p).name}: {e.detail}")
+            continue
+        raw_alb = str(it.get("album") or "").strip()
+        if raw_alb in ("默认画廊", "未分类"):
+            raw_alb = ""
+        clean_alb = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_alb).strip().strip(".")
+        rel_dir = f"摄影画廊/{clean_alb}" if clean_alb else "摄影画廊"
+        fsize = fp.stat().st_size
+
+        async def _file_gen(p_file=fp):
+            with p_file.open("rb") as f:
+                while True:
+                    chunk = f.read(512 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+
+        hdrs = {"Content-Length": str(fsize)}
+        if tok:
+            hdrs["X-Cloud-Token"] = tok
+        params = {"target_dir": rel_dir, "filename": fp.name, "overwrite": "1"}
+        try:
+            async with sess.post(
+                f"{base}/api/upload",
+                params=params,
+                headers=hdrs,
+                data=_file_gen(),
+                timeout=aiohttp.ClientTimeout(total=300),
+            ) as resp:
+                res = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    failed += 1
+                    errors.append(f"{fp.name}: {res.get('detail') or '上传失败'}")
+                    continue
+                saved_name = str(res.get("name") or fp.name)
+                uploaded += 1
+            b_ex = it.get("borrowed_exif")
+            if isinstance(b_ex, dict) and b_ex:
+                gal_rel = f"{clean_alb}/{saved_name}" if clean_alb else saved_name
+                try:
+                    await _cloud_json("POST", "/api/gallery/meta", json_body={"path": gal_rel, "custom_exif": b_ex})
+                    exif_attached += 1
+                except Exception:
+                    pass
+        except Exception as e:
+            failed += 1
+            errors.append(f"{fp.name}: {e}")
+
+    _cloud_info_cache["ts"] = 0.0
+    _invalidate_local_gallery_cache()
+    if uploaded:
+        _record_activity("upload", f"电脑一键增量同步 {uploaded} 张画廊作品", f"自动借参 {exif_attached} 张", path="cloud://摄影画廊")
+    return {"ok": True, "uploaded": uploaded, "exif_attached": exif_attached, "failed": failed, "errors": errors[:8]}
+
+
+def _cleanup_local_chunks() -> None:
+    try:
+        if not CHUNK_UPLOAD_DIR.is_dir():
+            return
+        now = time.time()
+        for d in CHUNK_UPLOAD_DIR.iterdir():
+            if d.is_dir() and (now - d.stat().st_mtime) > CHUNK_EXPIRE_SECONDS:
+                shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
+
+
+def _valid_chunk_uid(uid: str) -> str:
+    s = (uid or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{16,40}", s):
+        raise HTTPException(status_code=400, detail="无效的 upload_id")
+    return s
+
+
+def _expected_chunk_len(total_size: int, chunk_size: int, total_chunks: int, idx: int) -> int:
+    if idx < 0 or idx >= total_chunks:
+        return -1
+    if idx < total_chunks - 1:
+        return chunk_size
+    rem = total_size - (total_chunks - 1) * chunk_size
+    return rem if rem > 0 else 0
+
+
+@app.post("/api/upload-chunk/init")
+@app.post("/api/gallery/upload-chunk/init")
+async def api_upload_chunk_init(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="无效请求")
+    is_gallery = bool(body.get("is_gallery"))
+    target_dir = str(body.get("target_dir") or "").strip()
+    if is_gallery or _is_cloud_path(target_dir):
+        fwd = dict(body)
+        if not is_gallery:
+            fwd["target_dir"] = _cloud_rel(target_dir)
+        res = await _cloud_json("POST", "/api/upload-chunk/init", json_body=fwd)
+        res["dest_scope"] = "cloud"
+        return res
+
+    await asyncio.to_thread(_cleanup_local_chunks)
+    upload_root = _resolve_upload_target(target_dir)
+    raw_name = Path(str(body.get("filename") or "upload.bin")).name
+    safe_name = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_name).strip()
+    if not safe_name or safe_name in (".", ".."):
+        safe_name = "upload.bin"
+    total_size = int(body.get("total_size") or 0)
+    chunk_size = max(256 * 1024, min(int(body.get("chunk_size") or (4 * 1024 * 1024)), MAX_CHUNK_SIZE))
+    total_chunks = int(body.get("total_chunks") or ((total_size + chunk_size - 1) // chunk_size if total_size > 0 else 1))
+    if total_size < 0 or total_chunks < 1 or total_chunks > MAX_TOTAL_CHUNKS:
+        raise HTTPException(status_code=400, detail="文件大小或分片数量超出限制")
+    file_mtime = str(body.get("file_mtime") or "0")
+    uid = hashlib.sha1(f"pc|{upload_root}|{safe_name}|{total_size}|{file_mtime}".encode("utf-8")).hexdigest()[:24]
+    sess_dir = CHUNK_UPLOAD_DIR / uid
+    sess_dir.mkdir(parents=True, exist_ok=True)
+    meta_f = sess_dir / "meta.json"
+    uploaded: list[int] = []
+    resumed = False
+    if meta_f.is_file():
+        try:
+            prev = json.loads(meta_f.read_text(encoding="utf-8"))
+            if (
+                int(prev.get("total_size", -1)) == total_size
+                and int(prev.get("chunk_size", -1)) == chunk_size
+                and int(prev.get("total_chunks", -1)) == total_chunks
+            ):
+                for i in range(total_chunks):
+                    pf = sess_dir / f"part_{i:06d}"
+                    if pf.is_file() and pf.stat().st_size == _expected_chunk_len(total_size, chunk_size, total_chunks, i):
+                        uploaded.append(i)
+                resumed = len(uploaded) > 0
+            else:
+                for old_p in sess_dir.glob("part_*"):
+                    old_p.unlink(missing_ok=True)
+        except Exception:
+            pass
+    meta = {
+        "upload_id": uid,
+        "dest_dir": str(upload_root),
+        "filename": safe_name,
+        "total_size": total_size,
+        "chunk_size": chunk_size,
+        "total_chunks": total_chunks,
+        "updated_at": time.time(),
+    }
+    meta_f.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return {
+        "ok": True,
+        "upload_id": uid,
+        "chunk_size": chunk_size,
+        "total_chunks": total_chunks,
+        "uploaded_chunks": uploaded,
+        "resumed": resumed,
+        "dest_scope": "pc",
+    }
+
+
+@app.post("/api/upload-chunk/part")
+@app.post("/api/gallery/upload-chunk/part")
+async def api_upload_chunk_part(
+    request: Request,
+    upload_id: str = Query(...),
+    index: int = Query(...),
+    scope: str = Query("pc"),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    uid = _valid_chunk_uid(upload_id)
+    if scope == "cloud":
+        base, tok = _cloud_fs_info()
+        sess = await _get_http_session()
+        hdrs: dict[str, str] = {}
+        if tok:
+            hdrs["X-Cloud-Token"] = tok
+        if request.headers.get("content-length"):
+            hdrs["Content-Length"] = request.headers["content-length"]
+        try:
+            async with sess.post(
+                f"{base}/api/upload-chunk/part",
+                params={"upload_id": uid, "index": str(index)},
+                headers=hdrs,
+                data=request.stream(),
+                timeout=aiohttp.ClientTimeout(total=180),
+            ) as resp:
+                res = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    raise HTTPException(status_code=resp.status, detail=res.get("detail") or "云端分片上传失败")
+                return res
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"云端分片上传失败：{e}")
+
+    sess_dir = CHUNK_UPLOAD_DIR / uid
+    meta_f = sess_dir / "meta.json"
+    if not meta_f.is_file():
+        raise HTTPException(status_code=404, detail="上传会话不存在或已过期")
+    meta = json.loads(meta_f.read_text(encoding="utf-8"))
+    exp_len = _expected_chunk_len(int(meta["total_size"]), int(meta["chunk_size"]), int(meta["total_chunks"]), index)
+    if exp_len < 0:
+        raise HTTPException(status_code=400, detail="无效的分片序号")
+    raw_body = await request.body()
+    if len(raw_body) > MAX_CHUNK_SIZE + 65536:
+        raise HTTPException(status_code=413, detail="分片体积异常")
+    if exp_len > 0 and len(raw_body) != exp_len:
+        raise HTTPException(status_code=400, detail=f"分片 #{index} 长度不完整 ({len(raw_body)}/{exp_len})")
+    tmp_part = sess_dir / f"part_{index:06d}_{secrets.token_hex(3)}.tmp"
+    final_part = sess_dir / f"part_{index:06d}"
+    tmp_part.write_bytes(raw_body)
+    tmp_part.replace(final_part)
+    try:
+        os.utime(sess_dir, None)
+    except OSError:
+        pass
+    return {"ok": True, "index": index, "size": len(raw_body)}
+
+
+@app.post("/api/upload-chunk/finish")
+@app.post("/api/gallery/upload-chunk/finish")
+async def api_upload_chunk_finish(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="无效请求")
+    uid = _valid_chunk_uid(str(body.get("upload_id") or ""))
+    scope = str(body.get("scope") or "pc")
+    if scope == "cloud":
+        res = await _cloud_json("POST", "/api/upload-chunk/finish", json_body={"upload_id": uid})
+        _cloud_info_cache["ts"] = 0.0
+        _invalidate_local_gallery_cache()
+        if res.get("name"):
+            _record_activity("upload", f"云端断点续传完成：{res['name']}", str(res.get("path") or ""), path=str(res.get("path") or ""), size=int(res.get("size") or 0))
+        return res
+
+    sess_dir = CHUNK_UPLOAD_DIR / uid
+    meta_f = sess_dir / "meta.json"
+    if not meta_f.is_file():
+        raise HTTPException(status_code=404, detail="上传会话不存在或已过期")
+    meta = json.loads(meta_f.read_text(encoding="utf-8"))
+    total_chunks = int(meta["total_chunks"])
+    total_size = int(meta["total_size"])
+    chunk_size = int(meta["chunk_size"])
+    dest_dir = _resolve_upload_target(str(meta["dest_dir"]))
+    safe_name = str(meta["filename"])
+
+    def _merge_local() -> Path:
+        for i in range(total_chunks):
+            pf = sess_dir / f"part_{i:06d}"
+            exp_len = _expected_chunk_len(total_size, chunk_size, total_chunks, i)
+            if not pf.is_file() or (exp_len > 0 and pf.stat().st_size != exp_len):
+                raise ValueError(f"缺少分片 #{i}，请重试续传")
+        stem = Path(safe_name).stem
+        suffix = Path(safe_name).suffix
+        target = dest_dir / safe_name
+        counter = 1
+        while target.exists():
+            target = dest_dir / f"{stem} ({counter}){suffix}"
+            counter += 1
+        merged_tmp = dest_dir / f".merge_{secrets.token_hex(6)}.tmp"
+        try:
+            with merged_tmp.open("wb") as out_f:
+                for i in range(total_chunks):
+                    with (sess_dir / f"part_{i:06d}").open("rb") as in_f:
+                        shutil.copyfileobj(in_f, out_f, 512 * 1024)
+            merged_tmp.replace(target)
+        finally:
+            if merged_tmp.exists():
+                merged_tmp.unlink(missing_ok=True)
+            shutil.rmtree(sess_dir, ignore_errors=True)
+        return target
+
+    try:
+        final_p = await asyncio.to_thread(_merge_local)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    fsize = final_p.stat().st_size
+    _record_activity("upload", f"断点续传文件：{final_p.name}", str(dest_dir), path=str(dest_dir), size=fsize, extra={"file_path": str(final_p)})
+    return {
+        "ok": True,
+        "count": 1,
+        "name": final_p.name,
+        "saved": [{"name": final_p.name, "size": fsize, "path": str(final_p)}],
+        "size": fsize,
+        "path": str(final_p),
+        "upload_dir": str(dest_dir),
+        "folder_name": dest_dir.name or str(dest_dir),
+    }
+
+
+@app.get("/sw.js")
+async def serve_service_worker() -> Response:
+    return Response(
+        content=SW_JS_BYTES,
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
 
 
 @app.get("/apple-touch-icon.png")
