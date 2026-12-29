@@ -422,6 +422,26 @@ def _clean_exif_str(val) -> str:
     return str(val or "").replace("\x00", "").strip()
 
 
+def _normalize_exif_date(val) -> str:
+    s = _clean_exif_str(val)
+    if not s:
+        return ""
+    m = re.match(r"^(\d{4})[.\-\/:年](\d{1,2})[.\-\/:月](\d{1,2})", s)
+    if m:
+        return f"{m.group(1)}.{int(m.group(2)):02d}.{int(m.group(3)):02d}"
+    return s[:10]
+
+
+def _normalize_exif_time(val) -> str:
+    s = _clean_exif_str(val)
+    if not s:
+        return ""
+    m = re.match(r"^(\d{1,2}):(\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1)):02d}:{int(m.group(2)):02d}"
+    return s[:5]
+
+
 def _extract_xmp_create_date(im) -> str:
     try:
         xmp_raw = im.info.get("xmp") or im.info.get("XML:com.adobe.xmp") or b""
@@ -1005,7 +1025,9 @@ def _quantize_gallery_w(width: int) -> int:
         return 1280
     if w <= 1900:
         return 1800
-    return 2048
+    if w <= 2400:
+        return 2048
+    return 3200
 
 
 def _build_gallery_thumb(fpath: Path, width: int) -> tuple[bytes, str]:
@@ -1070,13 +1092,14 @@ def _build_gallery_thumb(fpath: Path, width: int) -> tuple[bytes, str]:
                         resample = Image.Resampling.BICUBIC if w_clamped <= 480 else Image.Resampling.LANCZOS
                         im.thumbnail((w_clamped, w_clamped), resample)
                     buf = io.BytesIO()
-                    q = 74 if w_clamped <= 240 else (78 if w_clamped <= 520 else 83)
+                    q = 74 if w_clamped <= 240 else (78 if w_clamped <= 520 else (92 if w_clamped > 2400 else 83))
                     im.save(buf, format="WEBP", quality=q, method=1)
                     out = buf.getvalue()
             try:
                 tmp_p = GALLERY_CACHE_DIR / f"{key}_{secrets.token_hex(4)}.tmp"
                 tmp_p.write_bytes(out)
                 os.replace(str(tmp_p), str(cached))
+                _maybe_prune_gallery_thumb_cache_async()
             except OSError:
                 pass
             _thumb_ram_put(key, out, "image/webp")
@@ -1088,6 +1111,59 @@ def _build_gallery_thumb(fpath: Path, width: int) -> tuple[bytes, str]:
             with _thumb_inflight_guard:
                 if _thumb_inflight_locks.get(key) is klock and len(_thumb_inflight_locks) > 512:
                     _thumb_inflight_locks.pop(key, None)
+
+
+GALLERY_THUMB_MAX_BYTES = 1500 * 1024 * 1024
+GALLERY_THUMB_TARGET_BYTES = 1100 * 1024 * 1024
+_thumb_prune_lock = threading.Lock()
+_thumb_prune_last_ts = 0.0
+_thumb_prune_running = False
+
+
+def _maybe_prune_gallery_thumb_cache_async() -> None:
+    """Prune oldest .webp thumbnails only when cache exceeds 1.5 GB (never touches originals or metadata)."""
+    global _thumb_prune_last_ts, _thumb_prune_running
+    now = time.time()
+    with _thumb_prune_lock:
+        if _thumb_prune_running or (now - _thumb_prune_last_ts) < 1800:
+            return
+        _thumb_prune_running = True
+        _thumb_prune_last_ts = now
+
+    def _worker() -> None:
+        global _thumb_prune_running
+        try:
+            if not GALLERY_CACHE_DIR.is_dir():
+                return
+            entries: list[tuple[float, int, Path]] = []
+            total = 0
+            for fp in GALLERY_CACHE_DIR.iterdir():
+                if not fp.is_file() or fp.suffix.lower() != ".webp":
+                    continue
+                try:
+                    st = fp.stat()
+                    total += st.st_size
+                    entries.append((max(st.st_atime, st.st_mtime), st.st_size, fp))
+                except OSError:
+                    pass
+            if total <= GALLERY_THUMB_MAX_BYTES:
+                return
+            entries.sort(key=lambda x: x[0])
+            for _, sz, fp in entries:
+                if total <= GALLERY_THUMB_TARGET_BYTES:
+                    break
+                try:
+                    fp.unlink(missing_ok=True)
+                    total -= sz
+                except OSError:
+                    pass
+        except Exception:
+            pass
+        finally:
+            with _thumb_prune_lock:
+                _thumb_prune_running = False
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def _prewarm_gallery_files(paths: list[Path]) -> None:
@@ -1198,7 +1274,12 @@ def _scan_gallery() -> dict:
             cex = um.get("custom_exif") if isinstance(um.get("custom_exif"), dict) else {}
             for ck, cv in cex.items():
                 if cv:
-                    ex[ck] = cv
+                    if ck == "taken_at":
+                        ex[ck] = _normalize_exif_date(cv)
+                    elif ck == "taken_time":
+                        ex[ck] = _normalize_exif_time(cv)
+                    else:
+                        ex[ck] = cv
             if cex.get("focal"):
                 fm = re.search(r"([\d.]+)", str(cex["focal"]))
                 if fm:
@@ -1207,7 +1288,9 @@ def _scan_gallery() -> dict:
                     except ValueError:
                         pass
             if cex.get("taken_at") and not cex.get("taken_full"):
-                ex["taken_full"] = f"{cex['taken_at']} {cex.get('taken_time') or '00:00'}:00"
+                nd = _normalize_exif_date(cex["taken_at"])
+                nt = _normalize_exif_time(cex.get("taken_time") or "") or "00:00"
+                ex["taken_full"] = f"{nd} {nt}:00"
             sort_key = (ex.get("taken_full") or ex.get("taken_at") or "", int(st.st_mtime))
             photos.append({
                 "rel": rel,
@@ -2823,13 +2906,24 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 ctype = mimetypes.guess_type(str(target))[0] or "image/jpeg"
                 download = qget("download", "1") == "1"
                 is_danger, force_attach = _is_dangerous_inline(target.name, ctype)
-                hdrs = {
-                    "Content-Disposition": _content_disposition(target.name, download or force_attach),
-                    "Cache-Control": "private, max-age=3600",
-                }
+                size = target.stat().st_size
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", _content_disposition(target.name, download or force_attach))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "same-origin")
                 if is_danger:
-                    hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
-                self._send_bytes(200, target.read_bytes(), ctype, hdrs)
+                    self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                if size > 0:
+                    with target.open("rb") as f:
+                        while True:
+                            chunk = f.read(256 * 1024)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
                 return
 
             if path_only == "/api/preview-xlsx":
@@ -2940,9 +3034,13 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                             rem -= len(chunk)
                 return
 
-            if path_only.startswith("/api/download-zip/"):
+            if path_only.startswith("/api/download-zip/") or path_only.startswith("/api/gallery/zip/"):
                 _cleanup_expired_zips()
-                tok = path_only.split("/api/download-zip/", 1)[1].strip()
+                tok = (
+                    path_only.split("/api/gallery/zip/", 1)[1]
+                    if path_only.startswith("/api/gallery/zip/")
+                    else path_only.split("/api/download-zip/", 1)[1]
+                ).strip()
                 with _lock:
                     info = _zip_tokens.get(tok)
                 if not info or time.time() > info["expires"]:
@@ -3422,6 +3520,10 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                             cleaned = {}
                             for k in allowed:
                                 v = _clean_exif_str(data["custom_exif"].get(k))[:80]
+                                if k == "taken_at" and v:
+                                    v = _normalize_exif_date(v)
+                                elif k == "taken_time" and v:
+                                    v = _normalize_exif_time(v)
                                 if v:
                                     cleaned[k] = v
                             if cleaned:
@@ -4151,6 +4253,66 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"detail": f"图片格式无效或处理失败：{e}"})
                     return
                 self._send_json(200, res)
+                return
+
+            if path_only == "/api/gallery/zip":
+                _cleanup_expired_zips()
+                data = self._read_json_body()
+                paths = data.get("paths") or []
+                if not paths:
+                    self._send_json(400, {"detail": "请先勾选要打包的照片"})
+                    return
+                if len(paths) > MAX_ZIP_FILES:
+                    self._send_json(400, {"detail": f"单次最多打包 {MAX_ZIP_FILES} 张照片"})
+                    return
+                valid = []
+                tot = 0
+                albums_seen = set()
+                for raw_p in paths:
+                    try:
+                        target, rel = _resolve_gallery_photo(str(raw_p or ""))
+                    except Exception:
+                        continue
+                    if rel and target.is_file():
+                        sz = target.stat().st_size
+                        tot += sz
+                        if tot > MAX_ZIP_TOTAL_BYTES:
+                            self._send_json(400, {"detail": "选中原图总大小超过 1.5GB 打包上限"})
+                            return
+                        alb = rel.split("/", 1)[0] if "/" in rel else ""
+                        albums_seen.add(alb)
+                        valid.append((target, rel, alb, sz))
+                if not valid:
+                    self._send_json(400, {"detail": "没有可打包的画廊原片"})
+                    return
+                ZIP_TMP.mkdir(parents=True, exist_ok=True)
+                tok = secrets.token_urlsafe(16)
+                ts = datetime.now().strftime("%m%d_%H%M%S")
+                fname = f"暗房画廊_{len(valid)}张_{ts}.zip"
+                out_zip = ZIP_TMP / f"{tok}.zip"
+                keep_subdirs = len(albums_seen) > 1
+                with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                    used = set()
+                    for fp, rel, alb, _ in valid:
+                        arc = f"{alb}/{fp.name}" if (keep_subdirs and alb) else fp.name
+                        c = 1
+                        while arc in used:
+                            base_dir = f"{alb}/" if (keep_subdirs and alb) else ""
+                            arc = f"{base_dir}{fp.stem} ({c}){fp.suffix}"
+                            c += 1
+                        used.add(arc)
+                        zf.write(fp, arcname=arc)
+                zsize = out_zip.stat().st_size
+                with _lock:
+                    _zip_tokens[tok] = {"path": str(out_zip), "filename": fname, "expires": time.time() + 900}
+                self._send_json(200, {
+                    "ok": True,
+                    "token": tok,
+                    "url": f"/api/gallery/zip/{tok}",
+                    "filename": fname,
+                    "size": zsize,
+                    "count": len(valid),
+                })
                 return
 
             if path_only == "/api/prepare-zip":

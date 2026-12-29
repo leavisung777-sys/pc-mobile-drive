@@ -1025,6 +1025,8 @@
       padding: 10px 12px;
       border-bottom: 0.5px solid var(--border);
       min-height: 60px;
+      content-visibility: auto;
+      contain-intrinsic-size: auto 60px;
       transition: background 0.13s ease, box-shadow 0.16s ease, transform 0.11s ease;
     }
     .row:last-child { border-bottom: none; }
@@ -1198,7 +1200,42 @@
       border: 0.5px solid var(--border);
       cursor: pointer;
       user-select: none;
+      content-visibility: auto;
+      contain-intrinsic-size: auto 130px;
       transition: transform 0.12s ease, box-shadow 0.16s ease;
+    }
+    .vid-ctrl-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--soft);
+      border: 0.5px solid var(--border);
+    }
+    .vid-speed-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .vid-speed-btn {
+      padding: 3px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 999px;
+      border: 0.5px solid var(--border);
+      background: var(--card);
+      color: var(--sub);
+      cursor: pointer;
+    }
+    .vid-speed-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
     }
     .grid-tile:active, .grid-tile.is-pressing {
       transform: scale(0.94);
@@ -2713,13 +2750,10 @@
         <div id="recentStrip" class="recent-strip"></div>
       </div>
 
-      <!-- 存储总览（85% 橙 / 92% 红告警 + 清理建议大文件扫描 + 电脑/云端双回收站） -->
+      <!-- 存储总览（85% 橙 / 92% 红告警 + 清理建议大文件扫描 + 云端回收站） -->
       <div class="section-title">
         <span>💾 存储总览</span>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button id="openCloudTrashBtn" class="pill" type="button" style="padding:2px 9px;font-size:11.5px;">🗑️ 云端回收站</button>
-          <span class="ro-badge">🛡️ 双端回收站防误删</span>
-        </div>
+        <button id="openCloudTrashBtn" class="pill" type="button" style="padding:2px 9px;font-size:11.5px;">🗑️ 云端回收站</button>
       </div>
       <div id="driveList" class="drive-list"></div>
     </div>
@@ -2871,41 +2905,46 @@
           </div>
         </div>
 
-        <!-- 2. 外观与站点个性化 -->
-        <div class="section-title">🎨 外观与个性化</div>
-        <div class="set-group">
-          <div style="font-size:12px;color:var(--sub);margin-bottom:6px;font-weight:600;">主题模式</div>
-          <div class="seg-theme" id="themeSeg" style="background:var(--card);margin-bottom:10px;">
-            <button type="button" data-theme-val="auto">跟随系统</button>
-            <button type="button" data-theme-val="light">浅色</button>
-            <button type="button" data-theme-val="dark">深色</button>
-          </div>
+        <!-- 2. 外观与站点个性化（默认折叠） -->
+        <div class="set-group" style="margin-top:10px;">
+          <button id="toggleAppearanceBtn" class="set-collapse-btn" type="button">
+            <span>🎨 外观与个性化（主题 / 配色 / 站点名）</span>
+            <span id="appearanceChevron" style="color:var(--sub);font-size:15px;">›</span>
+          </button>
+          <div id="appearanceCollapseWrap" class="hidden" style="margin-top:10px;">
+            <div style="font-size:12px;color:var(--sub);margin-bottom:6px;font-weight:600;">主题模式</div>
+            <div class="seg-theme" id="themeSeg" style="background:var(--card);margin-bottom:10px;">
+              <button type="button" data-theme-val="auto">跟随系统</button>
+              <button type="button" data-theme-val="light">浅色</button>
+              <button type="button" data-theme-val="dark">深色</button>
+            </div>
 
-          <div style="font-size:12px;color:var(--sub);margin-bottom:4px;font-weight:600;">主题强调色</div>
-          <div class="accent-dots" id="accentSeg" style="margin-bottom:10px;">
-            <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="blue"><i style="background:#007aff;"></i>晴空蓝</button>
-            <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="pink"><i style="background:#e84c88;"></i>樱花粉</button>
-            <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="mint"><i style="background:#12a17c;"></i>薄荷绿</button>
-            <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="purple"><i style="background:#7c5cff;"></i>丁香紫</button>
-            <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="orange"><i style="background:#ea6c1e;"></i>暖日橙</button>
-          </div>
+            <div style="font-size:12px;color:var(--sub);margin-bottom:4px;font-weight:600;">主题强调色</div>
+            <div class="accent-dots" id="accentSeg" style="margin-bottom:10px;">
+              <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="blue"><i style="background:#007aff;"></i>晴空蓝</button>
+              <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="pink"><i style="background:#e84c88;"></i>樱花粉</button>
+              <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="mint"><i style="background:#12a17c;"></i>薄荷绿</button>
+              <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="purple"><i style="background:#7c5cff;"></i>丁香紫</button>
+              <button type="button" class="accent-dot" style="background:var(--card);" data-accent-val="orange"><i style="background:#ea6c1e;"></i>暖日橙</button>
+            </div>
 
-          <div style="font-size:12px;color:var(--sub);margin-bottom:4px;font-weight:600;">顶部名称与图标</div>
-          <div id="siteEmojiPicks" class="emoji-picks">
-            <button type="button" class="emoji-btn" data-emoji="🏠">🏠</button>
-            <button type="button" class="emoji-btn" data-emoji="🌸">🌸</button>
-            <button type="button" class="emoji-btn" data-emoji="✨">✨</button>
-            <button type="button" class="emoji-btn" data-emoji="🐱">🐱</button>
-            <button type="button" class="emoji-btn" data-emoji="📷">📷</button>
-            <button type="button" class="emoji-btn" data-emoji="☁️">☁️</button>
-            <button type="button" class="emoji-btn" data-emoji="🌿">🌿</button>
-            <button type="button" class="emoji-btn" data-emoji="🎀">🎀</button>
+            <div style="font-size:12px;color:var(--sub);margin-bottom:4px;font-weight:600;">顶部名称与图标</div>
+            <div id="siteEmojiPicks" class="emoji-picks">
+              <button type="button" class="emoji-btn" data-emoji="🏠">🏠</button>
+              <button type="button" class="emoji-btn" data-emoji="🌸">🌸</button>
+              <button type="button" class="emoji-btn" data-emoji="✨">✨</button>
+              <button type="button" class="emoji-btn" data-emoji="🐱">🐱</button>
+              <button type="button" class="emoji-btn" data-emoji="📷">📷</button>
+              <button type="button" class="emoji-btn" data-emoji="☁️">☁️</button>
+              <button type="button" class="emoji-btn" data-emoji="🌿">🌿</button>
+              <button type="button" class="emoji-btn" data-emoji="🎀">🎀</button>
+            </div>
+            <form id="siteBrandForm" class="inline-edit-row" style="margin-top:0;">
+              <input id="siteIconInput" type="text" maxlength="6" style="flex:0 0 54px;text-align:center;font-size:16px;" aria-label="图标" />
+              <input id="siteNameInput" type="text" maxlength="24" placeholder="站点名称" />
+              <button class="btn primary" type="submit" style="padding:7px 12px;">保存</button>
+            </form>
           </div>
-          <form id="siteBrandForm" class="inline-edit-row" style="margin-top:0;">
-            <input id="siteIconInput" type="text" maxlength="6" style="flex:0 0 54px;text-align:center;font-size:16px;" aria-label="图标" />
-            <input id="siteNameInput" type="text" maxlength="24" placeholder="站点名称" />
-            <button class="btn primary" type="submit" style="padding:7px 12px;">保存</button>
-          </form>
         </div>
 
         <!-- 3. 浏览与看图偏好 -->
@@ -2982,10 +3021,15 @@
           </div>
         </div>
 
-        <!-- 6. 连接与扫码 -->
-        <div class="section-title">📱 连接信息与扫码</div>
-        <div class="set-group">
-          <div id="accessUrlsWrap"><div class="set-row-sub">加载中...</div></div>
+        <!-- 6. 连接与扫码（默认折叠） -->
+        <div class="set-group" style="margin-top:10px;">
+          <button id="toggleAccessUrlsBtn" class="set-collapse-btn" type="button">
+            <span>📱 连接信息与扫码（多端地址 / 二维码）</span>
+            <span id="accessUrlsChevron" style="color:var(--sub);font-size:15px;">›</span>
+          </button>
+          <div id="accessUrlsCollapseWrap" class="hidden" style="margin-top:8px;">
+            <div id="accessUrlsWrap"><div class="set-row-sub">加载中...</div></div>
+          </div>
         </div>
 
         <!-- 7. 安全与登录设备 -->
@@ -3434,8 +3478,6 @@
           <button class="login-btn" type="submit">添加到首页快捷入口</button>
         </form>
         <div id="addShortcutSuggestWrap"></div>
-        <hr style="border:none;border-top:0.5px solid var(--border);margin:14px 0;" />
-        <button id="resetShortcutsBtn" class="btn" style="width:100%;padding:9px;" type="button">↺ 恢复默认快捷入口</button>
       </div>
     </div>
   </div>
@@ -4988,13 +5030,21 @@
 
     function closeLightbox() {
       $("lbExifPop").classList.add("hidden");
+      const lb = $("lightbox");
       const img = $("lbImg");
+      lb.style.transition = "";
+      lb.style.background = "";
+      img.style.transition = "";
+      img.style.opacity = "";
       img.onload = null;
       img.onerror = null;
       img.removeAttribute("src");
+      isLbSwiping = false;
+      isLbPulling = false;
+      lbClosingAnim = false;
       resetLbZoom(false);
       $("lbLoading").classList.add("hidden");
-      $("lightbox").classList.remove("show");
+      lb.classList.remove("show");
       document.body.classList.remove("no-scroll");
       syncBottomNavVisibility();
       highlightLastViewed(true);
@@ -5009,19 +5059,22 @@
       if (e.touches.length >= 2) e.preventDefault();
     }, { passive: false });
 
-    // 灯箱手势：1x 左右滑切图 | 双击 2.4x 放大 | 双指捏合 1x~4x 缩放 | 放大后单指平滑拖动
+    // 灯箱手势：1x 左右滑切图 & 下拉跟手关闭 | 双击 2.4x 放大 | 双指捏合 1x~4x 缩放 | 放大后单指平滑拖动
     let touchStartX = 0, touchStartY = 0, touchMoved = false;
     let dragBaseX = 0, dragBaseY = 0, isPanning = false, isLbSwiping = false;
+    let isLbPulling = false, lbPullStartTs = 0, lbClosingAnim = false;
     let pinchStartDist = 0, pinchStartZoom = 1, isPinching = false;
     let lastTapTime = 0, lastTapX = 0, lastTapY = 0;
 
     $("lbStage").addEventListener("touchstart", (e) => {
-      if (e.target.closest(".lb-nav")) return;
+      if (lbClosingAnim || e.target.closest(".lb-nav")) return;
       if (e.touches.length >= 2) {
         e.preventDefault();
         isPinching = true;
         isPanning = false;
         isLbSwiping = false;
+        isLbPulling = false;
+        $("lightbox").style.background = "";
         touchMoved = true;
         pinchStartDist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
@@ -5033,8 +5086,10 @@
       if (e.touches.length !== 1) return;
       isPinching = false;
       isLbSwiping = false;
+      isLbPulling = false;
       touchStartX = e.touches[0].clientX;
       touchStartY = e.touches[0].clientY;
+      lbPullStartTs = Date.now();
       touchMoved = false;
       if (lbZoom > 1) {
         isPanning = true;
@@ -5046,6 +5101,7 @@
     }, { passive: false });
 
     $("lbStage").addEventListener("touchmove", (e) => {
+      if (lbClosingAnim) return;
       if (isPinching && e.touches.length === 2) {
         e.preventDefault();
         const dist = Math.hypot(
@@ -5073,8 +5129,12 @@
         [lbPanX, lbPanY] = clampLbPan(dragBaseX + dx, dragBaseY + dy);
         applyLbTransform(false);
       } else if (lbZoom === 1) {
-        if (!isLbSwiping && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-          isLbSwiping = true;
+        if (!isLbSwiping && !isLbPulling) {
+          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            isLbSwiping = true;
+          } else if (dy > 12 && dy > Math.abs(dx) * 1.25) {
+            isLbPulling = true;
+          }
         }
         if (isLbSwiping) {
           e.preventDefault();
@@ -5083,12 +5143,36 @@
           const img = $("lbImg");
           img.style.transition = "none";
           img.style.transform = `translate3d(${(dx * damp).toFixed(1)}px, 0, 0)`;
+        } else if (isLbPulling) {
+          e.preventDefault();
+          const pDy = Math.max(0, dy);
+          const sc = Math.max(0.68, 1 - pDy / 720);
+          const bgAlpha = Math.max(0.14, 0.96 - pDy / 380);
+          const img = $("lbImg");
+          const lb = $("lightbox");
+          img.style.transition = "none";
+          img.style.transform = `translate3d(${(dx * 0.25).toFixed(1)}px, ${pDy.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+          lb.style.transition = "none";
+          lb.style.background = `rgba(0, 0, 0, ${bgAlpha.toFixed(3)})`;
         }
       }
     }, { passive: false });
 
+    const resetLbPullOrSwipe = () => {
+      if (!isLbPulling && !isLbSwiping) return;
+      isLbPulling = false;
+      isLbSwiping = false;
+      const img = $("lbImg");
+      const lb = $("lightbox");
+      img.style.transition = "transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)";
+      img.style.transform = "";
+      lb.style.transition = "background 0.22s ease";
+      lb.style.background = "";
+    };
+    $("lbStage").addEventListener("touchcancel", resetLbPullOrSwipe, { passive: true });
+
     $("lbStage").addEventListener("touchend", (e) => {
-      if (e.target.closest(".lb-nav")) return;
+      if (lbClosingAnim || e.target.closest(".lb-nav")) return;
       if (isPinching) {
         if (e.touches.length === 1) {
           touchStartX = e.touches[0].clientX;
@@ -5110,6 +5194,28 @@
       const endY = e.changedTouches[0].clientY;
       const dx = endX - touchStartX;
       const dy = endY - touchStartY;
+      if (isLbPulling) {
+        isLbPulling = false;
+        const elapsed = Math.max(1, Date.now() - lbPullStartTs);
+        const velocity = dy / elapsed;
+        const img = $("lbImg");
+        const lb = $("lightbox");
+        if (dy > 110 || (dy > 52 && velocity > 0.48)) {
+          lbClosingAnim = true;
+          img.style.transition = "transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.18s ease";
+          img.style.transform = `translate3d(${(dx * 0.25).toFixed(1)}px, ${Math.max(dy + 140, window.innerHeight * 0.42).toFixed(0)}px, 0) scale(0.66)`;
+          img.style.opacity = "0";
+          lb.style.transition = "background 0.18s ease";
+          lb.style.background = "rgba(0, 0, 0, 0)";
+          setTimeout(() => closeLightbox(), 175);
+        } else {
+          img.style.transition = "transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)";
+          img.style.transform = "";
+          lb.style.transition = "background 0.22s ease";
+          lb.style.background = "";
+        }
+        return;
+      }
       if (isLbSwiping) {
         isLbSwiping = false;
         const img = $("lbImg");
@@ -5244,6 +5350,114 @@
       return `<div class="csv-wrap"><table class="csv-table"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table>${extra}</div>`;
     }
 
+    // ==================== 视频倍速 + 断点续播记忆 ====================
+    const VID_POS_STORE_KEY = "pcfileweb_vid_pos_v1";
+    const VID_RATE_STORE_KEY = "pcfileweb_vid_rate";
+    let _activeVideoSaver = null;
+
+    function _fmtVidTime(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = (n) => String(n).padStart(2, "0");
+      return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+    }
+
+    function _loadVidPosMap() {
+      try {
+        const raw = localStorage.getItem(VID_POS_STORE_KEY);
+        const obj = raw ? JSON.parse(raw) : {};
+        return obj && typeof obj === "object" ? obj : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function _saveVidPos(pathKey, curTime, duration) {
+      if (!pathKey) return;
+      try {
+        const map = _loadVidPosMap();
+        const ct = Number(curTime) || 0;
+        const dur = Number(duration) || 0;
+        if (ct < 3 || (dur > 10 && dur - ct < 5)) {
+          delete map[pathKey];
+        } else {
+          map[pathKey] = { t: Math.floor(ct), ts: Date.now() };
+          const entries = Object.entries(map);
+          if (entries.length > 60) {
+            entries.sort((a, b) => ((b[1] && b[1].ts) || 0) - ((a[1] && a[1].ts) || 0));
+            const trimmed = Object.fromEntries(entries.slice(0, 60));
+            localStorage.setItem(VID_POS_STORE_KEY, JSON.stringify(trimmed));
+            return;
+          }
+        }
+        localStorage.setItem(VID_POS_STORE_KEY, JSON.stringify(map));
+      } catch {}
+    }
+
+    function _mountEnhancedVideo(body, playUrl, itemPath) {
+      const rates = [1, 1.25, 1.5, 2];
+      let prefRate = parseFloat(safeGetStore(VID_RATE_STORE_KEY, "1"));
+      if (!rates.includes(prefRate)) prefRate = 1;
+      const savedEntry = _loadVidPosMap()[itemPath];
+      const savedSec = savedEntry && typeof savedEntry.t === "number" ? savedEntry.t : 0;
+
+      body.innerHTML =
+        `<video id="previewVideoEl" controls playsinline preload="metadata" src="${esc(playUrl)}"></video>` +
+        `<div class="vid-ctrl-bar">` +
+        `<div class="vid-speed-group">` +
+        `<span style="font-size:11.5px;color:var(--sub);font-weight:600;">倍速</span>` +
+        rates.map((r) => `<button type="button" class="vid-speed-btn${r === prefRate ? " active" : ""}" data-vid-rate="${r}">${r}×</button>`).join("") +
+        `</div>` +
+        `<div id="vidResumeHint" style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--sub);">` +
+        (savedSec >= 5 ? `<span>⏩ 续播 ${_fmtVidTime(savedSec)}</span><button id="vidRestartBtn" type="button" class="vid-speed-btn">↺ 重播</button>` : `<span>自动记忆进度</span>`) +
+        `</div>` +
+        `</div>`;
+
+      const vid = $("previewVideoEl");
+      if (!vid) return;
+      let lastSaveTs = 0;
+      const flushSave = () => _saveVidPos(itemPath, vid.currentTime, vid.duration);
+      _activeVideoSaver = flushSave;
+
+      vid.addEventListener("loadedmetadata", () => {
+        vid.playbackRate = prefRate;
+        if (savedSec >= 5 && (!isFinite(vid.duration) || savedSec < vid.duration - 5)) {
+          try { vid.currentTime = savedSec; } catch {}
+          showToast(`⏩ 已从 ${_fmtVidTime(savedSec)} 续播`, 1800);
+        }
+      });
+      vid.addEventListener("timeupdate", () => {
+        const now = Date.now();
+        if (now - lastSaveTs >= 2000) {
+          lastSaveTs = now;
+          flushSave();
+        }
+      });
+      vid.addEventListener("pause", flushSave);
+      vid.addEventListener("ended", () => _saveVidPos(itemPath, 0, vid.duration));
+
+      body.querySelectorAll("[data-vid-rate]").forEach((btn) => {
+        btn.onclick = () => {
+          const r = parseFloat(btn.getAttribute("data-vid-rate")) || 1;
+          prefRate = r;
+          vid.playbackRate = r;
+          safeSetStore(VID_RATE_STORE_KEY, String(r));
+          body.querySelectorAll("[data-vid-rate]").forEach((b) => b.classList.toggle("active", b === btn));
+          showToast(`播放速度：${r}×`, 1100);
+        };
+      });
+      const restartBtn = $("vidRestartBtn");
+      if (restartBtn) {
+        restartBtn.onclick = () => {
+          try { vid.currentTime = 0; vid.play().catch(() => {}); } catch {}
+          _saveVidPos(itemPath, 0, vid.duration);
+          if ($("vidResumeHint")) $("vidResumeHint").innerHTML = `<span>已从头播放</span>`;
+        };
+      }
+    }
+
     // ==================== 文档/视频预览弹窗 ====================
     async function openModalPreview(item) {
       state.previewItem = item;
@@ -5264,9 +5478,9 @@
           body.innerHTML = `<div class="empty"><div class="spinner" style="margin-bottom:10px;"></div>⚡ 正在通过局域网直连加载视频...</div>`;
           const info = await _resolveDownloadTicket({ filePath: item.path, url: dlUrl }, true);
           const playUrl = info && info.direct && info.direct_raw_url ? info.direct_raw_url : rawUrl;
-          body.innerHTML = `<video controls playsinline preload="metadata" src="${esc(playUrl)}"></video>`;
+          _mountEnhancedVideo(body, playUrl, item.path);
         } else {
-          body.innerHTML = `<video controls playsinline preload="metadata" src="${rawUrl}"></video>`;
+          _mountEnhancedVideo(body, rawUrl, item.path);
         }
       } else if (item.kind === "audio") {
         if (_canDirectTransfer(item.path)) {
@@ -5639,6 +5853,10 @@
     function closeModalPreview() {
       if (state.noteEditDirty && !confirm("当前文档还有未保存的修改，确定放弃并关闭吗？")) return;
       state.noteEditDirty = false;
+      if (_activeVideoSaver) {
+        try { _activeVideoSaver(); } catch {}
+        _activeVideoSaver = null;
+      }
       $("previewMask").classList.remove("show");
       $("previewBody").innerHTML = "";
       document.body.classList.remove("no-scroll");
@@ -8227,6 +8445,10 @@
       $("pwdChevron").textContent = "›";
       $("sessionsCollapseWrap").classList.add("hidden");
       $("sessionsChevron").textContent = "›";
+      $("appearanceCollapseWrap").classList.add("hidden");
+      $("appearanceChevron").textContent = "›";
+      $("accessUrlsCollapseWrap").classList.add("hidden");
+      $("accessUrlsChevron").textContent = "›";
       $("advOpsCollapseWrap").classList.add("hidden");
       $("advOpsChevron").textContent = "›";
       $("qqTargetForm").classList.add("hidden");
@@ -8450,6 +8672,14 @@
       const hidden = $("advOpsCollapseWrap").classList.toggle("hidden");
       $("advOpsChevron").textContent = hidden ? "›" : "⌄";
     });
+    $("toggleAppearanceBtn").addEventListener("click", () => {
+      const hidden = $("appearanceCollapseWrap").classList.toggle("hidden");
+      $("appearanceChevron").textContent = hidden ? "›" : "⌄";
+    });
+    $("toggleAccessUrlsBtn").addEventListener("click", () => {
+      const hidden = $("accessUrlsCollapseWrap").classList.toggle("hidden");
+      $("accessUrlsChevron").textContent = hidden ? "›" : "⌄";
+    });
     $("tailscaleOnlyBtn").addEventListener("click", async () => {
       const nextVal = !Boolean(state.tailscaleOnly);
       const host = location.hostname || "";
@@ -8548,10 +8778,6 @@
       if (!p) return;
       $("addShortcutMask").classList.remove("show");
       await updateShortcut("add", p, n);
-    });
-    $("resetShortcutsBtn").addEventListener("click", async () => {
-      $("addShortcutMask").classList.remove("show");
-      await updateShortcut("reset");
     });
 
     // 快捷入口卡片长按（480ms 弹出置顶/移除菜单，不干扰正常点击和滑屏）

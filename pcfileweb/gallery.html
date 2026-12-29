@@ -270,12 +270,33 @@
       align-items: center;
       gap: 7px;
       overflow-x: auto;
+      scrollbar-width: none;
       padding-bottom: 2px;
       -webkit-overflow-scrolling: touch;
       min-width: 0;
     }
     .album-strip { flex: 1; }
     .album-strip::-webkit-scrollbar, .gear-strip::-webkit-scrollbar { display: none; }
+    .album-strip.fade-r, .gear-strip.fade-r, .tl-jump-bar.fade-r {
+      -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 26px), transparent 100%);
+      mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 26px), transparent 100%);
+    }
+    .album-strip.fade-l, .gear-strip.fade-l, .tl-jump-bar.fade-l {
+      -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+      mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+    }
+    .album-strip.fade-l.fade-r, .gear-strip.fade-l.fade-r, .tl-jump-bar.fade-l.fade-r {
+      -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+      mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+    }
+    @media (min-width: 760px) {
+      .gear-strip {
+        flex-wrap: wrap;
+        overflow-x: visible;
+        -webkit-mask-image: none !important;
+        mask-image: none !important;
+      }
+    }
     .album-pill {
       flex-shrink: 0;
       border: 0.5px solid var(--border);
@@ -1355,12 +1376,55 @@
       display: flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
+      min-height: 36px;
       overflow-x: auto;
+      overflow-y: hidden;
       -webkit-overflow-scrolling: touch;
       scrollbar-width: none;
       padding: 2px 1px 4px;
     }
     .wm-style-grid::-webkit-scrollbar { display: none; }
+    .wm-style-grid.fade-r {
+      -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 26px), transparent 100%);
+      mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 26px), transparent 100%);
+    }
+    .wm-style-grid.fade-l {
+      -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+      mask-image: linear-gradient(90deg, transparent 0, #000 26px, #000 100%);
+    }
+    .wm-style-grid.fade-l.fade-r {
+      -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+      mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+    }
+    .wm-tweak-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 0.5px solid var(--border);
+    }
+    .wm-tweak-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--sub);
+    }
+    .wm-chk-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--sub);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .wm-chk-inline input { accent-color: var(--leica); width: 13px; height: 13px; }
     .wm-style-grid .g-btn {
       justify-content: center;
       padding: 6px 10px;
@@ -1887,7 +1951,10 @@
       gap: 12px;
       max-height: 78dvh;
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
     }
+    .modal-body > * { flex-shrink: 0; }
     .g-input {
       width: 100%;
       padding: 10px 12px;
@@ -1913,7 +1980,7 @@
     }
     .wm-preview-img {
       width: 100%;
-      max-height: 48dvh;
+      max-height: 44dvh;
       object-fit: contain;
       border-radius: 8px;
       background: #18181b;
@@ -2842,7 +2909,6 @@
 
         <div id="autoMatchList" class="dup-list" style="max-height:38dvh;overscroll-behavior-y:contain;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button id="cancelAutoMatchBtn" class="g-btn" type="button">关闭</button>
           <button id="okAutoMatchBtn" class="g-btn accent hidden" type="button">✅ 一键写入选中参数</button>
         </div>
       </div>
@@ -2910,6 +2976,7 @@
       <button id="batchSelectAllBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">全选</button>
       <button id="batchCollageBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">🎞️ 画报</button>
       <button id="batchWmBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">🎨 水印</button>
+      <button id="batchZipBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;" title="无损打包下载选中原图 ZIP">📦 打包</button>
       <button id="batchMoveBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">📁 移影集</button>
       <button id="batchDelBtn" class="g-btn accent" type="button" style="padding:6px 10px;font-size:12px;">🗑️ 删除</button>
       <button id="batchDoneBtn" class="g-btn" type="button" style="padding:6px 10px;font-size:12px;">完成</button>
@@ -2921,15 +2988,14 @@
     <div class="modal-card" style="max-width:380px;">
       <div class="modal-head">
         <span id="delConfirmTitle">🗑️ 确认移除作品</span>
-        <button id="closeDelConfirmBtn" class="g-btn" type="button" style="padding:4px 10px;">取消</button>
+        <button id="closeDelConfirmBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
       </div>
       <div class="modal-body" style="text-align:center;">
         <img id="delConfirmThumb" class="hidden" style="max-width:100%;max-height:180px;object-fit:contain;border-radius:8px;margin:0 auto;" alt="" />
         <div id="delConfirmDesc" style="font-size:13.5px;line-height:1.6;">--</div>
         <div style="font-size:11.5px;color:var(--muted);">将移入云端回收站保留 7 天（含摄影日记与相机参数，可在网盘首页「云端回收站」一键还原），不影响笔记本本地原片</div>
         <div style="display:flex;gap:8px;justify-content:center;margin-top:4px;">
-          <button id="cancelDelConfirmBtn" class="g-btn" type="button" style="flex:1;justify-content:center;padding:10px;">取消</button>
-          <button id="okDelConfirmBtn" class="g-btn accent" type="button" style="flex:1;justify-content:center;padding:10px;">确认删除</button>
+          <button id="okDelConfirmBtn" class="g-btn accent" type="button" style="width:100%;justify-content:center;padding:10px;">确认删除</button>
         </div>
       </div>
     </div>
@@ -2946,7 +3012,6 @@
         <input id="moveAlbumInput" class="g-input" type="text" placeholder="输入目标影集名（留空移回未分类）" maxlength="40" />
         <div id="moveAlbumChips" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
-          <button id="cancelMoveAlbumBtn" class="g-btn" type="button">取消</button>
           <button id="okMoveAlbumBtn" class="g-btn accent" type="button">确认移动</button>
         </div>
       </div>
@@ -2973,16 +3038,18 @@
     </div>
   </div>
 
-  <!-- Creative Watermark Frame Export Modal (10 Curated Styles + Ratio Framing) -->
+  <!-- Creative Watermark Frame Export Modal (11 Curated Styles + Native Ratio Framing + HD Export) -->
   <div id="wmMask" class="modal-mask">
-    <div class="modal-card" style="max-width:520px;">
+    <div class="modal-card" style="max-width:540px;">
       <div class="modal-head">
-        <span>🖼️ 创意摄影水印工作室（10 套高定模板）</span>
+        <span>🖼️ 创意摄影水印工作室（11 套高定模板）</span>
         <button id="closeWmBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
       </div>
       <div class="modal-body" style="padding:12px 14px;gap:9px;max-height:88dvh;">
         <div class="wm-style-grid" id="wmStyleStrip">
           <button id="wmBlurBtn" class="g-btn accent" type="button" data-wm-st="blur">🌫️ 弥散悬浮</button>
+          <button id="wmMinimalBtn" class="g-btn" type="button" data-wm-st="minimal">✨ 极简角标</button>
+          <button id="wmLeicaBtn" class="g-btn" type="button" data-wm-st="leica">🔴 经典徕卡</button>
           <button id="wmHasselBtn" class="g-btn" type="button" data-wm-st="hasselblad">🟠 哈苏暗黑</button>
           <button id="wmExhibitBtn" class="g-btn" type="button" data-wm-st="exhibition">🖼️ 画展铭牌</button>
           <button id="wmPaletteBtn" class="g-btn" type="button" data-wm-st="palette">🎨 胶片色卡</button>
@@ -2991,7 +3058,6 @@
           <button id="wmCinemaBtn" class="g-btn" type="button" data-wm-st="cinema">🎬 电影台词</button>
           <button id="wmVerticalBtn" class="g-btn" type="button" data-wm-st="vertical">📜 东方竖排</button>
           <button id="wmPolaroidBtn" class="g-btn" type="button" data-wm-st="polaroid">📸 拍立得</button>
-          <button id="wmLeicaBtn" class="g-btn" type="button" data-wm-st="leica">🔴 经典徕卡</button>
         </div>
         <div class="wm-opt-row">
           <div class="wm-ratio-pills" id="wmRatioPills">
@@ -2999,14 +3065,49 @@
             <button id="wmRatio34Btn" class="wm-ratio-btn" type="button" data-wm-ratio="3:4">3:4 小红书</button>
             <button id="wmRatio11Btn" class="wm-ratio-btn" type="button" data-wm-ratio="1:1">1:1 朋友圈</button>
           </div>
-          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--sub);cursor:pointer;">
-            <input id="wmShowExifChk" type="checkbox" checked style="accent-color:var(--leica);width:14px;height:14px;" />
-            <span>显示相机参数</span>
-          </label>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label class="wm-chk-inline">
+              <input id="wmShowExifChk" type="checkbox" checked />
+              <span>参数</span>
+            </label>
+            <button id="wmTweakToggleBtn" class="g-btn" type="button" style="padding:4px 9px;font-size:11.5px;">🎛️ 微调 ▾</button>
+          </div>
+        </div>
+        <div id="wmTweakPanel" class="wm-tweak-panel hidden">
+          <div class="wm-tweak-row">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span>底色</span>
+              <div class="wm-ratio-pills" id="wmTonePills">
+                <button class="wm-ratio-btn active" type="button" data-wm-tone="auto">自动</button>
+                <button class="wm-ratio-btn" type="button" data-wm-tone="light">☀️ 白</button>
+                <button class="wm-ratio-btn" type="button" data-wm-tone="dark">🌙 黑</button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span>留白</span>
+              <div class="wm-ratio-pills" id="wmPadPills">
+                <button class="wm-ratio-btn" type="button" data-wm-pad="tight">紧</button>
+                <button class="wm-ratio-btn active" type="button" data-wm-pad="normal">标准</button>
+                <button class="wm-ratio-btn" type="button" data-wm-pad="wide">宽</button>
+              </div>
+            </div>
+          </div>
+          <div class="wm-tweak-row">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <label class="wm-chk-inline"><input id="wmShowLensChk" type="checkbox" checked /><span>镜头</span></label>
+              <label class="wm-chk-inline"><input id="wmShowDateChk" type="checkbox" checked /><span>日期</span></label>
+              <label class="wm-chk-inline"><input id="wmShowLocChk" type="checkbox" checked /><span>地点</span></label>
+              <label class="wm-chk-inline" title="保存时拉取最高 3600px 原图级超清输出"><input id="wmHdExportChk" type="checkbox" checked /><span>超清保存</span></label>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span style="font-size:11.5px;color:var(--sub);white-space:nowrap;">📍 地点</span>
+            <input id="wmLocInput" class="g-input" type="text" placeholder="可选：临时填写或修改拍摄地点（点存日记可一并保存）" maxlength="50" style="padding:5px 9px;font-size:12px;" />
+          </div>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
-          <input id="wmCaptionInput" class="g-input" type="text" placeholder="✍️ 附上一句想说的话（10 套模板自动适配排版）" maxlength="120" style="padding:7px 10px;font-size:12.5px;" />
-          <button id="wmSaveCapBtn" class="g-btn" type="button" style="white-space:nowrap;padding:7px 10px;font-size:12px;" title="同时保存到作品日记">💾 存日记</button>
+          <input id="wmCaptionInput" class="g-input" type="text" placeholder="✍️ 附上一句想说的话（11 套模板自动适配排版）" maxlength="120" style="padding:7px 10px;font-size:12.5px;" />
+          <button id="wmSaveCapBtn" class="g-btn" type="button" style="white-space:nowrap;padding:7px 10px;font-size:12px;" title="同时保存到作品日记与地点">💾 存日记</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
           <span style="font-size:11.5px;color:var(--sub);white-space:nowrap;">✒️ 署名</span>
@@ -3015,25 +3116,27 @@
         </div>
         <div id="wmLoading" style="text-align:center;padding:24px;font-size:13px;color:var(--sub);">正在渲染高清创意边框图...</div>
         <img id="wmPreviewImg" class="wm-preview-img hidden" alt="水印分享图" />
-        <div style="font-size:11.5px;color:var(--sub);text-align:center;">👆 左右划动上方可选 10 套模板；手机端可直接<strong>长按图片存相册</strong>或点下方保存</div>
+        <div id="wmFootHint" style="font-size:11.5px;color:var(--sub);text-align:center;">👆 滚轮或划动上方可选 11 套模板；点下方保存自动输出原图级超清画质</div>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-          <button id="wmNativeShareBtn" class="g-btn accent hidden" type="button">📤 存到相册 / 发朋友圈</button>
-          <button id="wmDownloadBtn" class="g-btn" type="button">💾 保存分享图</button>
+          <button id="wmNativeShareBtn" class="g-btn accent hidden" type="button">📤 超清存相册 / 分享</button>
+          <button id="wmDownloadBtn" class="g-btn accent" type="button">💾 保存超清分享图</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Batch Watermark Export Modal (Up to 12 Photos for 9-Grid Posts) -->
+  <!-- Batch Watermark Export Modal (Up to 12 Photos for 9-Grid Posts + One-Click ZIP) -->
   <div id="batchWmMask" class="modal-mask" style="z-index:123;">
-    <div class="modal-card" style="max-width:540px;">
+    <div class="modal-card" style="max-width:560px;">
       <div class="modal-head">
         <span id="batchWmTitle">🎨 批量一键套水印</span>
         <button id="closeBatchWmBtn" class="g-btn" type="button" style="padding:4px 10px;">关闭</button>
       </div>
-      <div class="modal-body" style="padding:12px 14px;gap:10px;max-height:88dvh;">
+      <div class="modal-body" style="padding:12px 14px;gap:9px;max-height:88dvh;">
         <div class="wm-style-grid" id="batchWmStyleStrip">
           <button class="g-btn accent" type="button" data-bwm-st="blur">🌫️ 弥散悬浮</button>
+          <button class="g-btn" type="button" data-bwm-st="minimal">✨ 极简角标</button>
+          <button class="g-btn" type="button" data-bwm-st="leica">🔴 经典徕卡</button>
           <button class="g-btn" type="button" data-bwm-st="hasselblad">🟠 哈苏暗黑</button>
           <button class="g-btn" type="button" data-bwm-st="exhibition">🖼️ 画展铭牌</button>
           <button class="g-btn" type="button" data-bwm-st="palette">🎨 胶片色卡</button>
@@ -3042,7 +3145,6 @@
           <button class="g-btn" type="button" data-bwm-st="cinema">🎬 电影台词</button>
           <button class="g-btn" type="button" data-bwm-st="vertical">📜 东方竖排</button>
           <button class="g-btn" type="button" data-bwm-st="polaroid">📸 拍立得</button>
-          <button class="g-btn" type="button" data-bwm-st="leica">🔴 经典徕卡</button>
         </div>
         <div class="wm-opt-row">
           <div class="wm-ratio-pills" id="batchWmRatioPills">
@@ -3050,17 +3152,32 @@
             <button class="wm-ratio-btn" type="button" data-bwm-ratio="3:4">3:4 小红书</button>
             <button class="wm-ratio-btn" type="button" data-bwm-ratio="1:1">1:1 朋友圈</button>
           </div>
+          <div class="wm-ratio-pills" id="batchWmTonePills">
+            <button class="wm-ratio-btn active" type="button" data-bwm-tone="auto">自动底</button>
+            <button class="wm-ratio-btn" type="button" data-bwm-tone="light">☀️ 白</button>
+            <button class="wm-ratio-btn" type="button" data-bwm-tone="dark">🌙 黑</button>
+          </div>
+        </div>
+        <div class="wm-opt-row">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label class="wm-chk-inline"><input id="batchWmExifChk" type="checkbox" checked /><span>显示参数</span></label>
+            <label class="wm-chk-inline"><input id="batchWmHdChk" type="checkbox" checked /><span>超清原图 (3200px)</span></label>
+          </div>
           <button id="runBatchWmBtn" class="g-btn accent" type="button" style="padding:6px 14px;font-size:12.5px;">🚀 开始批量生成</button>
         </div>
-        <input id="batchWmCaptionInput" class="g-input" type="text" placeholder="统一文案（留空则优先使用每张照片各自的作品日记）" maxlength="120" style="padding:7px 10px;font-size:12.5px;" />
+        <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:6px;">
+          <input id="batchWmCaptionInput" class="g-input" type="text" placeholder="统一文案（留空优先用各自日记）" maxlength="120" style="padding:6px 10px;font-size:12px;" />
+          <input id="batchWmSigInput" class="g-input" type="text" placeholder="可选：个人署名水印" maxlength="40" style="padding:6px 10px;font-size:12px;" />
+        </div>
         <div id="batchWmProgBox" class="hidden" style="display:flex;flex-direction:column;gap:5px;">
           <div id="batchWmProgText" style="font-size:12px;color:var(--sub);">准备渲染...</div>
           <div class="prog-track"><div id="batchWmProgFill" class="prog-fill"></div></div>
         </div>
         <div id="batchWmGrid" class="batch-wm-grid hidden"></div>
         <div id="batchWmActions" class="hidden" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-          <button id="batchWmShareAllBtn" class="g-btn accent hidden" type="button">📤 一键全存相册 / 分享</button>
-          <button id="batchWmDownloadAllBtn" class="g-btn" type="button">💾 逐张保存到设备</button>
+          <button id="batchWmZipBtn" class="g-btn accent" type="button">📦 一键打包下载 ZIP</button>
+          <button id="batchWmShareAllBtn" class="g-btn hidden" type="button">📤 全存相册 / 分享</button>
+          <button id="batchWmDownloadAllBtn" class="g-btn" type="button">💾 逐张保存</button>
         </div>
       </div>
     </div>
@@ -3190,7 +3307,6 @@
         </div>
 
         <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;">
-          <button id="cancelPcSyncBtn" class="g-btn" type="button">关闭</button>
           <button id="pcSyncRunBtn" class="g-btn accent hidden" type="button">🚀 一键同步到画廊</button>
         </div>
       </div>
@@ -3346,7 +3462,7 @@
           <input id="collageSubInput" class="g-input" type="text" placeholder="副标题 / 地点（可选）" maxlength="60" style="padding:6px 9px;font-size:12px;" />
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input id="collageSigInput" class="g-input" type="text" placeholder="署名（默认 ）" maxlength="40" style="padding:5px 9px;font-size:12px;flex:1;min-width:130px;" />
+          <input id="collageSigInput" class="g-input" type="text" placeholder="可选：个人署名水印" maxlength="40" style="padding:5px 9px;font-size:12px;flex:1;min-width:130px;" />
           <div style="display:flex;gap:4px;">
             <button class="album-pill active" type="button" id="collageThemeDarkBtn" style="padding:3px 9px;font-size:11px;">🌙 暗黑</button>
             <button class="album-pill" type="button" id="collageThemeLightBtn" style="padding:3px 9px;font-size:11px;">🤍 宣纸白</button>
@@ -3382,7 +3498,6 @@
         <select id="renameAlbSelect" class="g-select" style="width:100%;padding:8px 10px;"></select>
         <input id="renameAlbInput" class="g-input" type="text" placeholder="输入新影集名称（不能含 / \ : * ?）" maxlength="60" />
         <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button id="cancelRenameAlbBtn" class="g-btn" type="button">取消</button>
           <button id="okRenameAlbBtn" class="g-btn accent" type="button">保存新名称</button>
         </div>
       </div>
@@ -3451,7 +3566,13 @@
       theme: "dark",
       wmStyle: localStorage.getItem("gal_wm_style") || "blur",
       wmRatio: localStorage.getItem("gal_wm_ratio") || "auto",
+      wmTone: localStorage.getItem("gal_wm_tone") || "auto",
+      wmPad: localStorage.getItem("gal_wm_pad") || "normal",
       wmShowExif: localStorage.getItem("gal_wm_exif") !== "0",
+      wmShowLens: localStorage.getItem("gal_wm_lens") !== "0",
+      wmShowDate: localStorage.getItem("gal_wm_date") !== "0",
+      wmShowLoc: localStorage.getItem("gal_wm_loc") !== "0",
+      wmHdExport: localStorage.getItem("gal_wm_hd") !== "0",
       wmSignature: localStorage.getItem("gal_wm_sig") !== null ? localStorage.getItem("gal_wm_sig") : DEFAULT_WM_SIGNATURE,
       wmBlob: null,
       wmName: "photo_frame.jpg",
@@ -3556,13 +3677,27 @@
       return p.title || p.name;
     }
 
+    function normalizeDateStr(raw) {
+      const s = String(raw || "").trim();
+      const m = s.match(/^(\d{4})[.\-\/:年](\d{1,2})[.\-\/:月](\d{1,2})/);
+      if (!m) return s.slice(0, 10);
+      return `${m[1]}.${m[2].padStart(2, "0")}.${m[3].padStart(2, "0")}`;
+    }
+
+    function normalizeTimeStr(raw) {
+      const s = String(raw || "").trim();
+      const m = s.match(/^(\d{1,2}):(\d{1,2})/);
+      if (!m) return s.slice(0, 5);
+      return `${m[1].padStart(2, "0")}:${m[2].padStart(2, "0")}`;
+    }
+
     function photoTimeMeta(p) {
       const ex = p.exif || {};
       if (ex.taken_at) {
-        const dStr = String(ex.taken_at).slice(0, 10);
-        const tStr = String(ex.taken_time || "").slice(0, 5);
-        const full = String(ex.taken_full || (tStr ? `${dStr} ${tStr}:00` : `${dStr} 00:00:00`));
-        const ym = dStr.slice(0, 7);
+        const dStr = normalizeDateStr(ex.taken_at);
+        const tStr = normalizeTimeStr(ex.taken_time || "");
+        const full = tStr ? `${dStr} ${tStr}:00` : `${dStr} 00:00:00`;
+        const ym = /^\d{4}\.\d{2}\.\d{2}$/.test(dStr) ? dStr.slice(0, 7) : dStr.slice(0, 7);
         const iso = full.replace(/\./g, "-").replace(" ", "T");
         const parsed = Date.parse(iso);
         const ts = isNaN(parsed) ? (Number(p.mtime || 0) * 1000) : parsed;
@@ -3642,6 +3777,29 @@
       window.addEventListener("resize", syncSegScrollFade, { passive: true });
     }
 
+    function syncStripScrollFade(el) {
+      if (!el) return;
+      const overflow = el.scrollWidth > el.clientWidth + 4;
+      el.classList.toggle("fade-l", overflow && el.scrollLeft > 4);
+      el.classList.toggle("fade-r", overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    }
+
+    function bindHorizStripScroll(el) {
+      if (!el || el.dataset.hScrollBound) return;
+      el.dataset.hScrollBound = "1";
+      el.addEventListener("scroll", () => syncStripScrollFade(el), { passive: true });
+      el.addEventListener("wheel", (e) => {
+        if (el.scrollWidth > el.clientWidth + 4 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaY;
+        }
+      }, { passive: false });
+    }
+    ["albumStrip", "fmtStrip", "gearStrip"].forEach((id) => bindHorizStripScroll($(id)));
+    window.addEventListener("resize", () => {
+      ["albumStrip", "fmtStrip", "gearStrip", "tlJumpBar"].forEach((id) => syncStripScrollFade($(id)));
+    }, { passive: true });
+
     function syncViewControls() {
       if (G.viewMode === "format") G.viewMode = "masonry";
       $("viewMasonryBtn").classList.toggle("active", G.viewMode === "masonry");
@@ -3693,10 +3851,14 @@
       G.albums.forEach((a) => {
         items.push({ key: a, label: `${a === "默认画廊" ? "未分类" : a} (${counts[a] || 0})` });
       });
-      $("albumStrip").innerHTML = items.map((x) =>
+      const albEl = $("albumStrip");
+      const prevAlbScroll = albEl.scrollLeft;
+      albEl.innerHTML = items.map((x) =>
         `<button class="album-pill${G.activeAlbum === x.key ? " active" : ""}" type="button" data-album="${esc(x.key)}">${esc(x.label)}</button>`
       ).join("");
-      $("albumStrip").querySelectorAll("[data-album]").forEach((btn) => {
+      albEl.scrollLeft = prevAlbScroll;
+      syncStripScrollFade(albEl);
+      albEl.querySelectorAll("[data-album]").forEach((btn) => {
         btn.onclick = () => {
           G.activeAlbum = btn.getAttribute("data-album");
           G.activeCamera = "ALL";
@@ -3739,11 +3901,15 @@
       if (jpgCnt > 0 && jpgCnt !== nonRawCnt) pills.push({ key: "JPG", label: `JPG (${jpgCnt})` });
       if (pngCnt > 0 && pngCnt !== nonRawCnt) pills.push({ key: "PNG", label: `PNG (${pngCnt})` });
       if (!pills.some((x) => x.key === G.activeFormat)) G.activeFormat = "ALL";
-      $("fmtStrip").innerHTML = pills.map((x) =>
+      const fmtEl = $("fmtStrip");
+      const prevFmtScroll = fmtEl.scrollLeft;
+      fmtEl.innerHTML = pills.map((x) =>
         `<button class="gear-pill${G.activeFormat === x.key ? " active" : ""}" type="button" data-fmt="${x.key}">${esc(x.label)}</button>`
       ).join("");
-      $("fmtStrip").classList.remove("hidden");
-      $("fmtStrip").querySelectorAll("[data-fmt]").forEach((b) => {
+      fmtEl.classList.remove("hidden");
+      fmtEl.scrollLeft = prevFmtScroll;
+      syncStripScrollFade(fmtEl);
+      fmtEl.querySelectorAll("[data-fmt]").forEach((b) => {
         b.onclick = () => {
           G.activeFormat = b.getAttribute("data-fmt");
           renderMasonry();
@@ -3783,15 +3949,25 @@
           html += `<button class="gear-pill${G.activeLens === l ? " active" : ""}" type="button" data-lens="${esc(l)}" title="${esc(l)}">🔭 ${esc(shortLensName(l))} (${cnt})</button>`;
         });
       }
-      $("gearStrip").innerHTML = html;
-      $("gearStrip").classList.remove("hidden");
-      $("gearStrip").querySelectorAll("[data-gear-reset]").forEach((b) => {
+      const gearEl = $("gearStrip");
+      const prevGearScroll = gearEl.scrollLeft;
+      gearEl.innerHTML = html;
+      gearEl.classList.remove("hidden");
+      gearEl.scrollLeft = prevGearScroll;
+      requestAnimationFrame(() => {
+        const act = gearEl.querySelector(".gear-pill.active");
+        if (act && gearEl.scrollWidth > gearEl.clientWidth + 4) {
+          try { act.scrollIntoView({ behavior: "auto", inline: "nearest", block: "nearest" }); } catch (_) {}
+        }
+        syncStripScrollFade(gearEl);
+      });
+      gearEl.querySelectorAll("[data-gear-reset]").forEach((b) => {
         b.onclick = () => { G.activeCamera = "ALL"; G.activeLens = "ALL"; renderMasonry(); };
       });
-      $("gearStrip").querySelectorAll("[data-cam]").forEach((b) => {
+      gearEl.querySelectorAll("[data-cam]").forEach((b) => {
         b.onclick = () => { G.activeCamera = b.getAttribute("data-cam"); G.activeLens = "ALL"; renderMasonry(); };
       });
-      $("gearStrip").querySelectorAll("[data-lens]").forEach((b) => {
+      gearEl.querySelectorAll("[data-lens]").forEach((b) => {
         b.onclick = () => { G.activeLens = b.getAttribute("data-lens"); G.activeCamera = "ALL"; renderMasonry(); };
       });
     }
@@ -4075,6 +4251,8 @@
         wrap.innerHTML = `${jumpBarHtml}<div class="timeline-stack">${chaptersHtml}</div>`;
         const jBar = $("tlJumpBar");
         if (jBar) {
+          bindHorizStripScroll(jBar);
+          requestAnimationFrame(() => syncStripScrollFade(jBar));
           jBar.querySelectorAll("[data-tl-jump]").forEach((btn) => {
             btn.onclick = () => {
               const sec = document.getElementById(btn.getAttribute("data-tl-jump") || "");
@@ -4116,6 +4294,7 @@
       $("batchDelBtn").disabled = cnt === 0;
       $("batchMoveBtn").disabled = cnt === 0;
       $("batchWmBtn").disabled = cnt === 0;
+      $("batchZipBtn").disabled = cnt === 0;
       $("batchCollageBtn").disabled = cnt === 0;
     }
 
@@ -5682,7 +5861,6 @@
 
     $("batchExifBtn").onclick = openAutoMatchModal;
     $("closeAutoMatchBtn").onclick = () => { amReqSeq++; $("autoMatchMask").classList.remove("show"); };
-    $("cancelAutoMatchBtn").onclick = () => { amReqSeq++; $("autoMatchMask").classList.remove("show"); };
     $("autoMatchMask").onclick = (e) => { if (e.target === $("autoMatchMask")) { amReqSeq++; $("autoMatchMask").classList.remove("show"); } };
     $("amModePcBtn").onclick = () => {
       if (!amPcOnline) {
@@ -5912,15 +6090,20 @@
         fnumber: $("exFnumInput").value.trim(),
         exposure: $("exExpInput").value.trim(),
         iso: $("exIsoInput").value.trim(),
-        taken_at: $("exDateInput").value.trim(),
-        taken_time: $("exTimeInput").value.trim(),
+        taken_at: normalizeDateStr($("exDateInput").value),
+        taken_time: normalizeTimeStr($("exTimeInput").value),
       };
+      $("exDateInput").value = custom_exif.taken_at;
+      $("exTimeInput").value = custom_exif.taken_time;
       try {
         await patchGalleryMeta({ path: p.rel, caption, location, custom_exif });
         p.caption = caption;
         p.location = location;
         p.custom_exif = custom_exif;
         p.exif = Object.assign({}, p.exif || {}, Object.fromEntries(Object.entries(custom_exif).filter(([, v]) => v)));
+        if (custom_exif.taken_at) {
+          p.exif.taken_full = `${custom_exif.taken_at} ${custom_exif.taken_time || "00:00"}:00`;
+        }
         if (custom_exif.focal) {
           const fm = custom_exif.focal.match(/([\d.]+)/);
           if (fm) p.exif.focal_mm = parseFloat(fm[1]) || 0;
@@ -6093,7 +6276,6 @@
     }
 
     $("closeDelConfirmBtn").onclick = closeDeleteConfirm;
-    $("cancelDelConfirmBtn").onclick = closeDeleteConfirm;
     $("delConfirmMask").onclick = (e) => { if (e.target === $("delConfirmMask")) closeDeleteConfirm(); };
     $("okDelConfirmBtn").onclick = async () => {
       const rels = G.pendingDelRels.slice();
@@ -6169,8 +6351,50 @@
       G.pendingMoveRels = [];
     }
     $("closeMoveAlbumBtn").onclick = closeMoveAlbumModal;
-    $("cancelMoveAlbumBtn").onclick = closeMoveAlbumModal;
     $("moveAlbumMask").onclick = (e) => { if (e.target === $("moveAlbumMask")) closeMoveAlbumModal(); };
+    $("batchZipBtn").onclick = async () => {
+      const rels = Array.from(G.selectedRels);
+      if (!rels.length) return;
+      const btn = $("batchZipBtn");
+      const oldTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "打包中...";
+      showToast(`📦 正在无损打包 ${rels.length} 张原片...`, 3500);
+      try {
+        const r = await fetch("/api/gallery/zip", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paths: rels }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.url) throw new Error(d.detail || `打包失败 (${r.status})`);
+        if (IS_IOS_PWA && location.protocol === "https:") {
+          const a = document.createElement("a");
+          a.href = `x-safari-https://${location.host}${d.url}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          showToast(`🧭 已打包 ${d.count || rels.length} 张原片（${fmtSize(d.size || 0)}），正跳转 Safari 下载`, 3500);
+        } else if (IS_IOS_TOUCH) {
+          location.href = d.url;
+          showToast(`✅ 已打包 ${d.count || rels.length} 张原片（${fmtSize(d.size || 0)}），开始下载`, 3200);
+        } else {
+          const a = document.createElement("a");
+          a.href = d.url;
+          a.download = d.filename || "gallery_photos.zip";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          showToast(`✅ 已打包 ${d.count || rels.length} 张无损原片（${fmtSize(d.size || 0)}），开始下载`, 3000);
+        }
+      } catch (err) {
+        showToast(`❌ ${err.message}`, 3200);
+      } finally {
+        btn.textContent = oldTxt;
+        btn.disabled = G.selectedRels.size === 0;
+      }
+    };
     $("viewerMoveBtn").onclick = () => {
       const p = G.filtered[G.viewerIdx];
       if (p) { closeInfoDrawer(); openMoveAlbumModal([p.rel]); }
@@ -6409,8 +6633,205 @@
     let wmCachedImg = null;
     let wmCachedPal = null;
     let wmCachedBlur = null;
+    let wmHdCachedKey = "";
+    let wmHdCachedImg = null;
+    let wmHdExportCache = { key: "", blob: null, name: "" };
 
-    const ALL_WM_STYLES = ["blur", "hasselblad", "exhibition", "palette", "magazine", "film", "cinema", "vertical", "polaroid", "leica"];
+    const ALL_WM_STYLES = ["blur", "minimal", "leica", "hasselblad", "exhibition", "palette", "magazine", "film", "cinema", "vertical", "polaroid"];
+
+    // Procedural Tactile Cotton-Paper & Darkroom Silver-Grain Pattern Cache (~0.4ms once)
+    let _wmPaperLightTile = null;
+    let _wmPaperDarkTile = null;
+    function getWmGrainTile(isDark) {
+      if (isDark && _wmPaperDarkTile) return _wmPaperDarkTile;
+      if (!isDark && _wmPaperLightTile) return _wmPaperLightTile;
+      const sz = 128;
+      const c = document.createElement("canvas");
+      c.width = sz; c.height = sz;
+      const g = c.getContext("2d");
+      const id = g.createImageData(sz, sz);
+      const d = id.data;
+      let seed = isDark ? 918273 : 135791;
+      const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+      for (let i = 0; i < d.length; i += 4) {
+        const v = rand();
+        if (isDark) {
+          const lum = v > 0.5 ? 255 : 0;
+          d[i] = lum; d[i + 1] = lum; d[i + 2] = lum;
+          d[i + 3] = Math.round(rand() * 10);
+        } else {
+          const warm = v > 0.52;
+          d[i] = warm ? 156 : 78;
+          d[i + 1] = warm ? 142 : 70;
+          d[i + 2] = warm ? 118 : 58;
+          d[i + 3] = Math.round(rand() * 11);
+        }
+      }
+      g.putImageData(id, 0, 0);
+      // Delicate cotton micro-fibers on light fine-art paper
+      if (!isDark) {
+        g.strokeStyle = "rgba(130, 118, 96, 0.035)";
+        g.lineWidth = 0.8;
+        for (let f = 0; f < 22; f++) {
+          const x1 = rand() * sz, y1 = rand() * sz;
+          const ang = rand() * Math.PI * 2;
+          const len = 5 + rand() * 14;
+          g.beginPath();
+          g.moveTo(x1, y1);
+          g.lineTo(x1 + Math.cos(ang) * len, y1 + Math.sin(ang) * len);
+          g.stroke();
+        }
+      }
+      if (isDark) _wmPaperDarkTile = c;
+      else _wmPaperLightTile = c;
+      return c;
+    }
+
+    function fillPaperTexture(ctx, cw, ch, isDark) {
+      const tile = getWmGrainTile(isDark);
+      const pat = ctx.createPattern(tile, "repeat");
+      if (!pat) return;
+      ctx.save();
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+    }
+
+    // Crisp Vector Camera Brand Emblem Engine (Nikon / Leica / Hasselblad / Sony / Fuji / Canon / Apple)
+    function drawCameraBrandBadge(ctx, camTxt, x, cy, sz, isDark) {
+      const low = String(camTxt || "").toLowerCase();
+      const h = Math.max(14, Math.round(sz));
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      if (low.includes("nikon")) {
+        const w = Math.round(h * 1.08);
+        const y = Math.round(cy - h / 2);
+        const r = Math.max(2.5, Math.round(h * 0.16));
+        drawRoundRectPath(ctx, x, y, w, h, r);
+        ctx.fillStyle = "#f6c416";
+        ctx.fill();
+        // Signature Nikon diagonal light rays
+        ctx.save();
+        drawRoundRectPath(ctx, x, y, w, h, r);
+        ctx.clip();
+        ctx.fillStyle = "rgba(255,255,255,0.28)";
+        for (let k = 0; k < 3; k++) {
+          ctx.beginPath();
+          ctx.moveTo(x + w * (0.48 + k * 0.18), y + h);
+          ctx.lineTo(x + w * (0.56 + k * 0.18), y + h);
+          ctx.lineTo(x + w, y + h * (0.34 + k * 0.22));
+          ctx.lineTo(x + w, y + h * (0.22 + k * 0.22));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+        ctx.fillStyle = "#111114";
+        ctx.font = `italic 900 ${Math.round(h * 0.66)}px -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif`;
+        ctx.fillText("N", x + w * 0.46, cy + h * 0.03);
+        ctx.restore();
+        return w;
+      }
+      if (low.includes("leica")) {
+        const r = h * 0.52;
+        ctx.beginPath();
+        ctx.arc(x + r, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = "#e20613";
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `italic 700 ${Math.round(h * 0.56)}px Georgia, "Times New Roman", serif`;
+        ctx.fillText("L", x + r, cy + h * 0.02);
+        ctx.restore();
+        return Math.round(r * 2);
+      }
+      if (low.includes("hasselblad")) {
+        const w = Math.round(h * 1.04);
+        const y = Math.round(cy - h / 2);
+        drawRoundRectPath(ctx, x, y, w, h, Math.max(2, Math.round(h * 0.14)));
+        ctx.fillStyle = isDark ? "#1d1d22" : "#18181c";
+        ctx.fill();
+        ctx.strokeStyle = "#ff6a00";
+        ctx.lineWidth = Math.max(1.2, h * 0.075);
+        ctx.stroke();
+        ctx.fillStyle = "#ff6a00";
+        ctx.font = `800 ${Math.round(h * 0.64)}px -apple-system, "Helvetica Neue", sans-serif`;
+        ctx.fillText("H", x + w / 2, cy + h * 0.03);
+        ctx.restore();
+        return w;
+      }
+      if (low.includes("sony") || low.includes("ilce")) {
+        const r = h * 0.52;
+        ctx.beginPath();
+        ctx.arc(x + r, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? "rgba(255,106,0,0.16)" : "rgba(255,106,0,0.12)";
+        ctx.fill();
+        ctx.strokeStyle = "#ff6a00";
+        ctx.lineWidth = Math.max(1.2, h * 0.075);
+        ctx.stroke();
+        ctx.fillStyle = "#ff6a00";
+        ctx.font = `700 ${Math.round(h * 0.66)}px Georgia, serif`;
+        ctx.fillText("α", x + r, cy - h * 0.02);
+        ctx.restore();
+        return Math.round(r * 2);
+      }
+      if (low.includes("fuji")) {
+        const w = Math.round(h * 1.04);
+        const y = Math.round(cy - h / 2);
+        drawRoundRectPath(ctx, x, y, w, h, Math.max(2.5, Math.round(h * 0.18)));
+        ctx.fillStyle = "#0f9f6e";
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `800 ${Math.round(h * 0.64)}px -apple-system, "Helvetica Neue", sans-serif`;
+        ctx.fillText("F", x + w / 2, cy + h * 0.03);
+        ctx.restore();
+        return w;
+      }
+      if (low.includes("canon")) {
+        const w = Math.round(h * 1.04);
+        const y = Math.round(cy - h / 2);
+        drawRoundRectPath(ctx, x, y, w, h, Math.max(2.5, Math.round(h * 0.18)));
+        ctx.fillStyle = "#cc0000";
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `800 ${Math.round(h * 0.64)}px Georgia, serif`;
+        ctx.fillText("C", x + w / 2, cy + h * 0.02);
+        ctx.restore();
+        return w;
+      }
+      if (low.includes("iphone") || low.includes("apple")) {
+        // Minimalist machined optical lens emblem
+        const r = h * 0.5;
+        ctx.beginPath();
+        ctx.arc(x + r, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? "#23252c" : "#1c1c22";
+        ctx.fill();
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.45)" : "rgba(120,120,130,0.65)";
+        ctx.lineWidth = Math.max(1.2, h * 0.08);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x + r, cy, r * 0.48, 0, Math.PI * 2);
+        ctx.fillStyle = "#090b12";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x + r * 0.8, cy - r * 0.22, Math.max(1.2, r * 0.17), 0, Math.PI * 2);
+        ctx.fillStyle = "#7dd3fc";
+        ctx.fill();
+        ctx.restore();
+        return Math.round(r * 2);
+      }
+      // Refined default Leica-dot aperture mark
+      const r = h * 0.42;
+      ctx.beginPath();
+      ctx.arc(x + r, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = "#e20613";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x + r, cy, r * 0.36, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.3)";
+      ctx.fill();
+      ctx.restore();
+      return Math.round(r * 2);
+    }
 
     function drawEditorialBarcode(ctx, x, y, w, h, color) {
       ctx.save();
@@ -6426,56 +6847,64 @@
       ctx.restore();
     }
 
-    function applyAspectRatioCanvas(srcCanvas, style, ratio, blurCanvas) {
-      if (!ratio || ratio === "auto") return srcCanvas;
+    // Native Seamless Sheet Ratio Expander (Eliminates "Frame-inside-Frame" Double Borders!)
+    function resolveSheetDims(natW, natH, ratio) {
+      if (!ratio || ratio === "auto") return { cw: natW, ch: natH, ox: 0, oy: 0 };
       const targetRatio = ratio === "3:4" ? (3 / 4) : 1;
-      const sw = srcCanvas.width, sh = srcCanvas.height;
-      const curRatio = sw / sh;
-      if (Math.abs(curRatio - targetRatio) < 0.03) return srcCanvas;
-      let cw = sw, ch = sh;
-      if (curRatio > targetRatio) ch = Math.round(sw / targetRatio);
-      else cw = Math.round(sh * targetRatio);
-      const pad = Math.round(Math.min(cw, ch) * 0.04);
-      const out = document.createElement("canvas");
-      out.width = cw; out.height = ch;
-      const ctx = out.getContext("2d");
-      if (style === "blur" && blurCanvas) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(blurCanvas, -cw * 0.1, -ch * 0.1, cw * 1.2, ch * 1.2);
-        ctx.fillStyle = "rgba(8,10,16,0.48)";
-        ctx.fillRect(0, 0, cw, ch);
-      } else if (style === "hasselblad" || style === "film" || style === "cinema") {
-        ctx.fillStyle = style === "film" ? "#111113" : "#0b0b0e";
-        ctx.fillRect(0, 0, cw, ch);
-      } else if (style === "exhibition" || style === "polaroid" || style === "vertical") {
-        ctx.fillStyle = "#f3f0e8";
-        ctx.fillRect(0, 0, cw, ch);
-      } else {
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, cw, ch);
-      }
-      const availW = cw - pad * 2, availH = ch - pad * 2;
-      const sc = Math.min(availW / sw, availH / sh);
-      const dw = Math.round(sw * sc), dh = Math.round(sh * sc);
-      ctx.drawImage(srcCanvas, Math.round((cw - dw) / 2), Math.round((ch - dh) / 2), dw, dh);
-      return out;
+      const curRatio = natW / natH;
+      if (Math.abs(curRatio - targetRatio) < 0.025) return { cw: natW, ch: natH, ox: 0, oy: 0 };
+      let cw = natW, ch = natH;
+      if (curRatio > targetRatio) ch = Math.round(natW / targetRatio);
+      else cw = Math.round(natH * targetRatio);
+      return { cw, ch, ox: Math.round((cw - natW) / 2), oy: Math.round((ch - natH) / 2) };
     }
 
-    // Core Reusable 10-Template Watermark Canvas Composer (Powers Single Studio + Batch Export!)
+    // Full-Bleed Center-Crop Cover for Edge-to-Edge Templates (minimal / magazine)
+    function resolveFullBleedCrop(iw, ih, ratio) {
+      if (!ratio || ratio === "auto") return { cw: iw, ch: ih, sx: 0, sy: 0, sw: iw, sh: ih };
+      const targetRatio = ratio === "3:4" ? (3 / 4) : 1;
+      const curRatio = iw / ih;
+      if (Math.abs(curRatio - targetRatio) < 0.025) return { cw: iw, ch: ih, sx: 0, sy: 0, sw: iw, sh: ih };
+      let sx = 0, sy = 0, sw = iw, sh = ih;
+      if (curRatio > targetRatio) {
+        sw = Math.round(ih * targetRatio);
+        sx = Math.round((iw - sw) / 2);
+      } else {
+        sh = Math.round(iw / targetRatio);
+        sy = Math.round((ih - sh) / 2);
+      }
+      return { cw: sw, ch: sh, sx, sy, sw, sh };
+    }
+
+    function resolveWmDarkMode(style, toneOpt) {
+      if (toneOpt === "dark") return true;
+      if (toneOpt === "light") return false;
+      return ["blur", "minimal", "hasselblad", "film", "cinema", "magazine"].includes(style);
+    }
+
+    // Core Reusable 11-Template Watermark Canvas Composer (Native 3:4 & 1:1, Vector Logos, Paper Texture, Dark/Light Base)
     function composeWatermarkCanvas(img, p, style, captionTxt, opts = {}) {
       if (!ALL_WM_STYLES.includes(style)) style = "blur";
       const ratio = opts.ratio || "auto";
+      const toneOpt = opts.tone || "auto";
+      const isDark = resolveWmDarkMode(style, toneOpt);
+      const padMul = opts.pad === "tight" ? 0.76 : (opts.pad === "wide" ? 1.28 : 1.0);
       const showExif = opts.showExif !== false;
+      const showLens = opts.showLens !== false;
+      const showDate = opts.showDate !== false;
+      const showLoc = opts.showLoc !== false;
       const sigTxt = String(opts.signature !== undefined ? opts.signature : (G.wmSignature || "")).trim();
-      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
       const textScale = Math.min(iw, Math.round(ih * 1.12));
       const baseDim = Math.max(iw, ih);
       const ex = showExif ? (p.exif || {}) : {};
       const tm = photoTimeMeta(p);
+      const locTxt = showLoc ? String(opts.location !== undefined ? opts.location : (p.location || "")).trim() : "";
+      const dateTxt = showDate ? (tm.date || "") : "";
       const camTxt = showExif ? prettyCamDisplay(p) : (p.album && p.album !== "默认画廊" ? p.album : "DARKROOM ARCHIVE");
-      const lensClean = showExif ? shortLensName(ex.lens).replace(/\s+B\d+\s*Z$/i, "").trim() : "";
-      const paramsStr = showExif ? (fmtParams(ex) || `${p.width || iw}×${p.height || ih}`) : (tm.date || "FINE ART PRINT");
+      const lensClean = (showExif && showLens) ? shortLensName(ex.lens).replace(/\s+B\d+\s*Z$/i, "").trim() : "";
+      const paramsStr = showExif ? (fmtParams(ex) || `${p.width || iw}×${p.height || ih}`) : (dateTxt || "FINE ART PRINT");
       let locBlur = opts.blurCanvas || null;
       let locPal = opts.palette || null;
 
@@ -6486,12 +6915,87 @@
       const serifFont = (sz, w = 400) => `${w} ${sz}px "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Microsoft YaHei", Georgia, serif`;
       const sigFont = (sz, w = 500) => `italic ${w} ${sz}px Georgia, "Times New Roman", "Songti SC", "STSong", "Noto Serif SC", serif`;
 
-      if (style === "blur") {
-        // 1. 🌫️ 弥散悬浮 (Seamless Continuous Bokeh Canvas — Zero Seams Even in 3:4 / 1:1!)
+      if (style === "minimal") {
+        // 0. ✨ 极简角标 (Zero-Border Full-Bleed Photograph + Subtle Bottom Scrim + Vector Brand Badge & Signature)
+        const crop = resolveFullBleedCrop(iw, ih, ratio);
+        const cw = crop.cw, ch = crop.ch;
+        const ts = Math.min(cw, Math.round(ch * 1.12));
+        canvas.width = cw; canvas.height = ch;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, cw, ch);
+
+        const scrimH = Math.round(ch * (captionTxt ? 0.28 : 0.2));
+        const grad = ctx.createLinearGradient(0, ch - scrimH, 0, ch);
+        grad.addColorStop(0, "rgba(6,8,12,0)");
+        grad.addColorStop(0.5, "rgba(6,8,12,0.28)");
+        grad.addColorStop(1, "rgba(6,8,12,0.72)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, ch - scrimH, cw, scrimH);
+
+        const padX = Math.round(cw * 0.045 * Math.min(1.15, Math.max(0.85, padMul)));
+        const padBot = Math.round(ts * 0.038 * Math.min(1.15, Math.max(0.85, padMul)));
+        ctx.textBaseline = "middle";
+
+        const r1Y = ch - padBot - Math.round(ts * 0.036);
+        const r2Y = ch - padBot - Math.round(ts * 0.008);
+        const maxLeftW = cw * 0.56;
+        const maxRightW = cw * 0.4;
+
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.55)";
+        ctx.shadowBlur = 10;
+
+        // Left: Brand badge + Camera model (Row 1), Lens + EXIF params (Row 2)
+        const badgeSz = Math.round(Math.max(16, ts * 0.025));
+        const bw = drawCameraBrandBadge(ctx, camTxt, padX, r1Y, badgeSz, true);
+        const camGap = Math.round(badgeSz * 0.38);
+        const camSz = fitTrackedFontSize(ctx, camTxt, maxLeftW - bw - camGap, Math.max(15, ts * 0.023), 11, 0.06, (sz) => sansFont(sz, 700));
+        ctx.fillStyle = "rgba(255,255,255,0.96)";
+        ctx.font = sansFont(camSz, 700);
+        drawTrackedText(ctx, fitTrackedText(ctx, camTxt, maxLeftW - bw - camGap, camSz * 0.06), padX + bw + camGap, r1Y, camSz * 0.06, "left");
+
+        const leftSub = [paramsStr, lensClean].filter(Boolean).join("  ·  ");
+        const lsSz = fitTrackedFontSize(ctx, leftSub, maxLeftW, Math.max(12, ts * 0.0165), 9.5, 0.04, (sz) => monoFont(sz, 500));
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
+        ctx.font = monoFont(lsSz, 500);
+        drawTrackedText(ctx, fitTrackedText(ctx, leftSub, maxLeftW, lsSz * 0.04), padX, r2Y, lsSz * 0.04, "left");
+
+        // Right: Signature (Row 1) + Date / Location (Row 2)
+        const rightMeta = [locTxt, dateTxt].filter(Boolean).join("  ·  ");
+        if (sigTxt) {
+          const sSz = fitTrackedFontSize(ctx, sigTxt, maxRightW, Math.max(15, ts * 0.023), 10.5, 0.06, (sz) => sigFont(sz, 500));
+          ctx.fillStyle = "rgba(255,252,245,0.96)";
+          ctx.font = sigFont(sSz, 500);
+          drawTrackedText(ctx, fitTrackedText(ctx, sigTxt, maxRightW, sSz * 0.06), cw - padX, rightMeta ? r1Y : (r1Y + r2Y) / 2, sSz * 0.06, "right");
+        }
+        if (rightMeta) {
+          const rmSz = fitTrackedFontSize(ctx, rightMeta, maxRightW, Math.max(11.5, ts * 0.016), 9.5, 0.06, (sz) => monoFont(sz, 500));
+          ctx.fillStyle = "rgba(255,255,255,0.78)";
+          ctx.font = monoFont(rmSz, 500);
+          drawTrackedText(ctx, fitTrackedText(ctx, rightMeta, maxRightW, rmSz * 0.06), cw - padX, sigTxt ? r2Y : (r1Y + r2Y) / 2, rmSz * 0.06, "right");
+        }
+
+        if (captionTxt) {
+          const capSz = Math.round(Math.max(20, ts * 0.03));
+          const capTrack = capSz * 0.14;
+          ctx.font = serifFont(capSz, 500);
+          const capLines = wrapTrackedLines(ctx, captionTxt, cw - padX * 2, capTrack, 2);
+          const capLineH = Math.round(capSz * 1.48);
+          let cyCap = r1Y - Math.round(ts * 0.052) - (capLines.length - 1) * capLineH;
+          ctx.fillStyle = "rgba(255,255,255,0.95)";
+          capLines.forEach((ln) => {
+            drawTrackedText(ctx, ln, padX, cyCap, capTrack, "left");
+            cyCap += capLineH;
+          });
+        }
+        ctx.restore();
+      } else if (style === "blur") {
+        // 1. 🌫️ 弥散悬浮 (Seamless Continuous Bokeh Canvas — Supports Dark Moody & Light Frosted Pearl!)
         if (!locBlur) locBlur = createAmbientBlurCanvas(img);
         if (!locPal) locPal = analyzeImageFast(img).palette;
-        const padX = Math.round(iw * 0.088);
-        const padTopBase = Math.round(iw * 0.088);
+        const padX = Math.round(iw * 0.088 * padMul);
+        const padTopBase = Math.round(iw * 0.088 * padMul);
         const rad = Math.round(Math.max(14, textScale * 0.022));
 
         const capSz = Math.round(Math.max(25, textScale * 0.038));
@@ -6506,17 +7010,12 @@
         const pillH = Math.round(Math.max(38, textScale * 0.055));
         const pillGap = Math.round(textScale * 0.034);
         const footSubH = Math.round(textScale * 0.042);
-        const padBotBase = Math.round(textScale * 0.068);
+        const padBotBase = Math.round(textScale * 0.068 * padMul);
         const footerContentH = gapAfterPhoto + capH + camBlockH + pillH + pillGap + footSubH;
         const contentH = ih + footerContentH;
 
-        let cw = iw + padX * 2;
-        let ch = padTopBase + contentH + padBotBase;
-        if (ratio === "3:4" || ratio === "1:1") {
-          const targetRatio = ratio === "3:4" ? (3 / 4) : 1;
-          if (cw / ch > targetRatio) ch = Math.round(cw / targetRatio);
-          else cw = Math.round(ch * targetRatio);
-        }
+        const dims = resolveSheetDims(iw + padX * 2, padTopBase + contentH + padBotBase, ratio);
+        const cw = dims.cw, ch = dims.ch;
         const photoX = Math.round((cw - iw) / 2);
         const photoY = Math.round((ch - contentH) / 2);
         canvas.width = cw; canvas.height = ch;
@@ -6525,29 +7024,37 @@
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(locBlur, -cw * 0.08, -ch * 0.08, cw * 1.16, ch * 1.16);
         const vg = ctx.createRadialGradient(cw * 0.5, ch * 0.42, cw * 0.15, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.78);
-        vg.addColorStop(0, "rgba(10,12,18,0.22)");
-        vg.addColorStop(1, "rgba(6,8,14,0.62)");
+        if (isDark) {
+          vg.addColorStop(0, "rgba(10,12,18,0.22)");
+          vg.addColorStop(1, "rgba(6,8,14,0.62)");
+        } else {
+          vg.addColorStop(0, "rgba(250,248,244,0.58)");
+          vg.addColorStop(1, "rgba(240,237,230,0.78)");
+        }
         ctx.fillStyle = vg;
         ctx.fillRect(0, 0, cw, ch);
+        fillPaperTexture(ctx, cw, ch, isDark);
 
-        drawElevatedPhoto(ctx, img, photoX, photoY, iw, ih, rad, 0.52);
+        drawElevatedPhoto(ctx, img, photoX, photoY, iw, ih, rad, isDark ? 0.52 : 0.28);
         ctx.save();
         drawRoundRectPath(ctx, photoX + 0.5, photoY + 0.5, iw - 1, ih - 1, rad);
-        ctx.strokeStyle = "rgba(255,255,255,0.24)";
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.24)" : "rgba(255,255,255,0.65)";
         ctx.lineWidth = Math.max(1.5, Math.round(textScale * 0.0014));
         ctx.stroke();
         ctx.restore();
 
         const cx = cw / 2;
+        const inkHi = isDark ? "rgba(255,255,255,0.96)" : "#18181b";
+        const inkMid = isDark ? "rgba(255,255,255,0.82)" : "#52525b";
+        const inkSub = isDark ? "rgba(255,255,255,0.52)" : "rgba(24,24,27,0.35)";
         ctx.textBaseline = "middle";
         let y = photoY + ih + gapAfterPhoto;
 
         if (capLines.length) {
           y += Math.round(capLineH * 0.42);
           ctx.save();
-          ctx.shadowColor = "rgba(0,0,0,0.42)";
-          ctx.shadowBlur = 12;
-          ctx.fillStyle = "rgba(255,255,255,0.96)";
+          if (isDark) { ctx.shadowColor = "rgba(0,0,0,0.42)"; ctx.shadowBlur = 12; }
+          ctx.fillStyle = inkHi;
           ctx.font = serifFont(capSz, 500);
           capLines.forEach((ln) => {
             drawTrackedText(ctx, ln, cx, y, capTrack, "center");
@@ -6558,21 +7065,20 @@
         }
 
         const camLine = [camTxt, lensClean].filter(Boolean).join("  ·  ");
-        const camSz = fitTrackedFontSize(ctx, camLine, iw * 0.94, Math.max(17, textScale * 0.0245), 11, 0.07, (sz) => sansFont(sz, 700));
+        const camSz = fitTrackedFontSize(ctx, camLine, iw * 0.88, Math.max(17, textScale * 0.0245), 11, 0.07, (sz) => sansFont(sz, 700));
         ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.35)";
-        ctx.shadowBlur = 8;
-        ctx.fillStyle = "#ffffff";
+        if (isDark) { ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 8; }
         ctx.font = sansFont(camSz, 700);
-        const dotR = Math.max(4, Math.round(camSz * 0.22));
+        const badgeSz = Math.round(camSz * 1.15);
+        const badgeEstW = Math.round(badgeSz * 1.08);
         const camW = measureTrackedText(ctx, camLine, camSz * 0.07);
-        const groupLeft = cx - (camW + dotR * 2 + camSz * 0.45) / 2;
-        ctx.fillStyle = brandAccentColor(camTxt);
-        ctx.beginPath();
-        ctx.arc(groupLeft + dotR, y + Math.round(camBlockH * 0.35), dotR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
-        drawTrackedText(ctx, camLine, groupLeft + dotR * 2 + camSz * 0.45, y + Math.round(camBlockH * 0.35), camSz * 0.07, "left");
+        const bGap = Math.round(camSz * 0.44);
+        const groupLeft = cx - (camW + badgeEstW + bGap) / 2;
+        const camMidY = y + Math.round(camBlockH * 0.35);
+        const bw = drawCameraBrandBadge(ctx, camTxt, groupLeft, camMidY, badgeSz, isDark);
+        ctx.fillStyle = inkHi;
+        ctx.font = sansFont(camSz, 700);
+        drawTrackedText(ctx, camLine, groupLeft + bw + bGap, camMidY, camSz * 0.07, "left");
         ctx.restore();
         y += camBlockH + Math.round(textScale * 0.014);
 
@@ -6583,17 +7089,17 @@
         const pillX = cx - pillW / 2;
         ctx.save();
         drawRoundRectPath(ctx, pillX, y, pillW, pillH, pillH / 2);
-        ctx.fillStyle = "rgba(255,255,255,0.14)";
+        ctx.fillStyle = isDark ? "rgba(255,255,255,0.14)" : "rgba(24,24,27,0.07)";
         ctx.fill();
-        ctx.strokeStyle = "rgba(255,255,255,0.28)";
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.28)" : "rgba(24,24,27,0.16)";
         ctx.lineWidth = Math.max(1.2, Math.round(textScale * 0.0012));
         ctx.stroke();
-        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.fillStyle = inkHi;
         drawTrackedText(ctx, paramsStr, cx, y + pillH / 2, pSz * 0.05, "center");
         ctx.restore();
         y += pillH + pillGap;
 
-        const metaRest = [tm.date, p.location].filter(Boolean).join("  ·  ");
+        const metaRest = [dateTxt, locTxt].filter(Boolean).join("  ·  ");
         const footY = y + Math.round(footSubH * 0.46);
         if (sigTxt && metaRest) {
           const fullSample = `${sigTxt}   ·   ${metaRest}`;
@@ -6607,32 +7113,31 @@
           const wMeta = measureTrackedText(ctx, metaRest, wSz * 0.07);
           const startX = cx - (wSig + wSep + wMeta) / 2;
           ctx.save();
-          ctx.shadowColor = "rgba(0,0,0,0.35)";
-          ctx.shadowBlur = 6;
-          ctx.fillStyle = "rgba(255,255,255,0.94)";
+          if (isDark) { ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 6; }
+          ctx.fillStyle = inkHi;
           ctx.font = sigFont(sSz, 500);
           drawTrackedText(ctx, sigTxt, startX, footY, sSz * 0.06, "left");
-          ctx.fillStyle = "rgba(255,255,255,0.52)";
+          ctx.fillStyle = inkSub;
           ctx.font = monoFont(wSz, 500);
           drawTrackedText(ctx, sepTxt, startX + wSig, footY, wSz * 0.06, "left");
-          ctx.fillStyle = "rgba(255,255,255,0.8)";
+          ctx.fillStyle = inkMid;
           drawTrackedText(ctx, metaRest, startX + wSig + wSep, footY, wSz * 0.07, "left");
           ctx.restore();
         } else if (sigTxt) {
           const sSz = fitTrackedFontSize(ctx, sigTxt, iw * 0.88, Math.max(15, textScale * 0.022), 11, 0.08, (sz) => sigFont(sz, 500));
-          ctx.fillStyle = "rgba(255,255,255,0.92)";
+          ctx.fillStyle = inkHi;
           ctx.font = sigFont(sSz, 500);
           drawTrackedText(ctx, sigTxt, cx, footY, sSz * 0.08, "center");
         } else {
           const whisper = metaRest || "DARKROOM ARCHIVE";
           const wSz = Math.round(Math.max(13, textScale * 0.019));
-          ctx.fillStyle = "rgba(255,255,255,0.82)";
+          ctx.fillStyle = inkMid;
           ctx.font = monoFont(wSz, 500);
           drawTrackedText(ctx, whisper, cx, footY, wSz * 0.08, "center");
         }
       } else if (style === "hasselblad") {
-        // 2. 🟠 哈苏暗黑 (Luxury Matte Obsidian Nightroom Print with Hasselblad Orange Accent)
-        const padX = Math.round(iw * 0.058);
+        // 2. 🟠 哈苏暗黑 (Luxury Matte Obsidian / Gallery White Print + Hasselblad Orange Accent + Seamless 3:4/1:1)
+        const padX = Math.round(iw * 0.058 * padMul);
         const padTop = padX;
         const capSz = Math.round(Math.max(22, textScale * 0.033));
         const capTrack = capSz * 0.16;
@@ -6646,89 +7151,104 @@
         const specH = Math.round(textScale * 0.04);
         const subH = Math.round(textScale * 0.036);
         const sigH = sigTxt ? Math.round(textScale * 0.044) : 0;
-        const padBot = Math.round(textScale * 0.058);
-        const cw = iw + padX * 2;
-        const ch = ih + padTop + footerTop + capH + camH + specH + subH + sigH + padBot;
-        canvas.width = cw; canvas.height = ch;
+        const padBot = Math.round(textScale * 0.058 * padMul);
+        const natW = iw + padX * 2;
+        const natH = ih + padTop + footerTop + capH + camH + specH + subH + sigH + padBot;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
-        ctx.fillStyle = "#0b0b0e";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = isDark ? "#0b0b0e" : "#f6f4ef";
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, isDark);
+
+        ctx.save();
+        ctx.translate(dims.ox, dims.oy);
         ctx.drawImage(img, padX, padTop, iw, ih);
-        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.14)" : "rgba(20,20,24,0.14)";
         ctx.lineWidth = Math.max(1, Math.round(textScale * 0.0012));
         ctx.strokeRect(padX + 0.5, padTop + 0.5, iw - 1, ih - 1);
 
-        const cx = cw / 2;
+        const cx = natW / 2;
         ctx.textBaseline = "middle";
         let y = padTop + ih + footerTop;
 
         if (capLines.length) {
-          ctx.fillStyle = "rgba(248,246,242,0.92)";
+          ctx.fillStyle = isDark ? "rgba(248,246,242,0.92)" : "#1f1d1a";
           ctx.font = serifFont(capSz, 400);
           capLines.forEach((ln) => {
             drawTrackedText(ctx, ln, cx, y + capLineH * 0.36, capTrack, "center");
             y += capLineH;
           });
           y += Math.round(textScale * 0.022);
-          drawSoftHairline(ctx, padX + Math.round(iw * 0.18), y, Math.round(iw * 0.64), Math.max(1, Math.round(textScale * 0.001)), "rgba(255,106,0,0.45)");
+          drawSoftHairline(ctx, padX + Math.round(iw * 0.18), y, Math.round(iw * 0.64), Math.max(1, Math.round(textScale * 0.001)), "rgba(255,106,0,0.48)");
           y += Math.round(textScale * 0.033);
         }
 
         const camUpper = camTxt.toUpperCase();
-        const camSz = fitTrackedFontSize(ctx, camUpper, iw * 0.84, Math.max(18, textScale * 0.026), 12, 0.22, (sz) => sansFont(sz, 700));
+        const camSz = fitTrackedFontSize(ctx, camUpper, iw * 0.78, Math.max(18, textScale * 0.026), 12, 0.2, (sz) => sansFont(sz, 700));
         ctx.font = sansFont(camSz, 700);
-        const cwTxt = measureTrackedText(ctx, camUpper, camSz * 0.22);
-        const barW = Math.max(3, Math.round(camSz * 0.14));
+        const cwTxt = measureTrackedText(ctx, camUpper, camSz * 0.2);
+        const badgeSz = Math.round(camSz * 1.12);
+        const barW = Math.max(3, Math.round(camSz * 0.13));
         const barH = Math.round(camSz * 0.88);
-        const gapO = Math.round(camSz * 0.52);
-        const sx = cx - (barW + gapO + cwTxt) / 2;
+        const gapO = Math.round(camSz * 0.42);
+        const totalCamRow = Math.round(badgeSz * 1.06) + gapO + barW + gapO + cwTxt;
+        const sx = cx - totalCamRow / 2;
+        const camMidY = y + camH * 0.45;
+        const bw = drawCameraBrandBadge(ctx, camTxt, sx, camMidY, badgeSz, isDark);
         ctx.fillStyle = "#ff6a00";
-        ctx.fillRect(sx, y + camH * 0.45 - barH / 2, barW, barH);
-        ctx.fillStyle = "#f4f4f6";
-        drawTrackedText(ctx, camUpper, sx + barW + gapO, y + camH * 0.45, camSz * 0.22, "left");
+        ctx.fillRect(sx + bw + gapO, camMidY - barH / 2, barW, barH);
+        ctx.fillStyle = isDark ? "#f4f4f6" : "#18181b";
+        ctx.font = sansFont(camSz, 700);
+        drawTrackedText(ctx, camUpper, sx + bw + gapO + barW + gapO, camMidY, camSz * 0.2, "left");
         y += camH + Math.round(textScale * 0.012);
 
         const specClean = paramsStr.replace(/\s*·\s*/g, "   ·   ");
         const pSz = fitTrackedFontSize(ctx, specClean, iw * 0.9, Math.max(15, textScale * 0.0205), 11, 0.06, (sz) => monoFont(sz, 600));
-        ctx.fillStyle = "rgba(255,255,255,0.82)";
+        ctx.fillStyle = isDark ? "rgba(255,255,255,0.82)" : "#3f3f46";
         ctx.font = monoFont(pSz, 600);
         drawTrackedText(ctx, specClean, cx, y + specH * 0.45, pSz * 0.06, "center");
         y += specH;
 
-        const foot = [lensClean, tm.date, p.location].filter(Boolean).join("  /  ") || "SHOT ON DARKROOM";
+        const foot = [lensClean, dateTxt, locTxt].filter(Boolean).join("  /  ") || "SHOT ON DARKROOM";
         const fSz = fitTrackedFontSize(ctx, foot, iw * 0.88, Math.max(13, textScale * 0.0175), 10, 0.07, (sz) => monoFont(sz, 500));
-        ctx.fillStyle = "rgba(212,212,218,0.72)";
+        ctx.fillStyle = isDark ? "rgba(212,212,218,0.72)" : "#71717a";
         ctx.font = monoFont(fSz, 500);
         drawTrackedText(ctx, foot, cx, y + subH * 0.5, fSz * 0.07, "center");
         y += subH;
 
         if (sigTxt) {
           const sSz = fitTrackedFontSize(ctx, sigTxt, iw * 0.78, Math.max(14, textScale * 0.0205), 10.5, 0.1, (sz) => sigFont(sz, 500));
-          ctx.fillStyle = "rgba(255,246,238,0.84)";
+          ctx.fillStyle = isDark ? "rgba(255,246,238,0.86)" : "#27272a";
           ctx.font = sigFont(sSz, 500);
           drawTrackedText(ctx, sigTxt, cx, y + sigH * 0.62, sSz * 0.1, "center");
         }
+        ctx.restore();
       } else if (style === "exhibition") {
-        // 3. 🖼️ 画展铭牌 (Fine-Art Museum Double-Matting Passe-Partout + Wall Placard)
-        const outerPad = Math.round(iw * 0.082);
-        const innerMat = Math.round(iw * 0.022);
+        // 3. 🖼️ 画展铭牌 (Fine-Art Museum Double-Matting Passe-Partout + Wall Placard, Light/Dark Wall + Seamless 3:4/1:1)
+        const outerPad = Math.round(iw * 0.082 * padMul);
+        const innerMat = Math.round(iw * 0.022 * Math.min(1.2, padMul));
         const placardZone = Math.round(Math.max(130, textScale * 0.165));
-        const cw = iw + (outerPad + innerMat) * 2;
-        const ch = ih + (outerPad + innerMat) * 2 + placardZone;
-        canvas.width = cw; canvas.height = ch;
+        const natW = iw + (outerPad + innerMat) * 2;
+        const natH = ih + (outerPad + innerMat) * 2 + placardZone;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
-        ctx.fillStyle = "#f2efe8";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = isDark ? "#121216" : "#f2efe8";
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, isDark);
 
+        ctx.save();
+        ctx.translate(dims.ox, dims.oy);
         const mx = outerPad, my = outerPad, mw = iw + innerMat * 2, mh = ih + innerMat * 2;
-        ctx.fillStyle = "#e5e0d4";
+        ctx.fillStyle = isDark ? "#23232a" : "#e5e0d4";
         ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
-        ctx.fillStyle = "#faf8f3";
+        ctx.fillStyle = isDark ? "#19191f" : "#faf8f3";
         ctx.fillRect(mx, my, mw, mh);
 
         const px = mx + innerMat, py = my + innerMat;
         ctx.save();
-        ctx.shadowColor = "rgba(25,20,14,0.18)";
+        ctx.shadowColor = isDark ? "rgba(0,0,0,0.48)" : "rgba(25,20,14,0.18)";
         ctx.shadowBlur = Math.round(textScale * 0.016);
         ctx.shadowOffsetY = Math.round(textScale * 0.005);
         ctx.fillStyle = "#111";
@@ -6736,19 +7256,19 @@
         ctx.restore();
         ctx.drawImage(img, px, py, iw, ih);
 
-        const cardW = Math.min(Math.round(iw * 0.64), Math.round(cw * 0.56));
+        const cardW = Math.min(Math.round(iw * 0.64), Math.round(natW * 0.56));
         const cardH = Math.round(placardZone * 0.74);
         const cardX = px + iw - cardW;
         const cardY = py + ih + innerMat + Math.round((placardZone - cardH) * 0.58);
 
         ctx.save();
-        ctx.shadowColor = "rgba(20,16,10,0.09)";
+        ctx.shadowColor = isDark ? "rgba(0,0,0,0.38)" : "rgba(20,16,10,0.09)";
         ctx.shadowBlur = Math.round(textScale * 0.022);
         ctx.shadowOffsetY = Math.round(textScale * 0.008);
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = isDark ? "#1c1c22" : "#ffffff";
         ctx.fillRect(cardX, cardY, cardW, cardH);
         ctx.restore();
-        ctx.strokeStyle = "rgba(30,28,24,0.1)";
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.1)" : "rgba(30,28,24,0.1)";
         ctx.lineWidth = Math.max(1, Math.round(textScale * 0.001));
         ctx.strokeRect(cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1);
         ctx.fillStyle = "#b8292f";
@@ -6756,49 +7276,50 @@
 
         const pPadX = Math.round(cardW * 0.068);
         const maxCardTxt = cardW - pPadX * 2;
-        const titleTxt = captionTxt || p.location || p.title || "UNTITLED";
+        const titleTxt = captionTxt || locTxt || p.title || "UNTITLED";
         const tSz = fitTrackedFontSize(ctx, titleTxt, maxCardTxt, Math.max(18, textScale * 0.0245), 12, 0.1, (sz) => serifFont(sz, 600));
         ctx.textBaseline = "middle";
-        ctx.fillStyle = "#18181b";
+        ctx.fillStyle = isDark ? "#f4f4f6" : "#18181b";
         ctx.font = serifFont(tSz, 600);
         drawTrackedText(ctx, fitTrackedText(ctx, titleTxt, maxCardTxt, tSz * 0.1), cardX + pPadX, cardY + cardH * 0.28, tSz * 0.1, "left");
 
         const line2 = [camTxt, lensClean].filter(Boolean).join("  ·  ");
         const l2Sz = fitTrackedFontSize(ctx, line2, maxCardTxt, Math.max(12, textScale * 0.0155), 9.5, 0.04, (sz) => monoFont(sz, 600));
-        ctx.fillStyle = "#52525b";
+        ctx.fillStyle = isDark ? "#a1a1aa" : "#52525b";
         ctx.font = monoFont(l2Sz, 600);
         drawTrackedText(ctx, fitTrackedText(ctx, line2, maxCardTxt, l2Sz * 0.04), cardX + pPadX, cardY + cardH * 0.57, l2Sz * 0.04, "left");
 
-        const line3 = [paramsStr, tm.date].filter(Boolean).join("  ·  ");
+        const line3 = [paramsStr, dateTxt].filter(Boolean).join("  ·  ");
         const l3Sz = fitTrackedFontSize(ctx, line3, maxCardTxt, Math.max(11, textScale * 0.014), 9, 0.03, (sz) => monoFont(sz, 400));
-        ctx.fillStyle = "#8a857c";
+        ctx.fillStyle = isDark ? "#71717a" : "#8a857c";
         ctx.font = monoFont(l3Sz, 400);
         drawTrackedText(ctx, fitTrackedText(ctx, line3, maxCardTxt, l3Sz * 0.03), cardX + pPadX, cardY + cardH * 0.8, l3Sz * 0.03, "left");
 
         const leftZoneW = Math.max(80, cardX - px - Math.round(textScale * 0.028));
         if (sigTxt) {
           const sSz = fitTrackedFontSize(ctx, sigTxt, leftZoneW, Math.max(16, textScale * 0.023), 10.5, 0.06, (sz) => sigFont(sz, 500));
-          ctx.fillStyle = "#2f2a24";
+          ctx.fillStyle = isDark ? "#e4e4e7" : "#2f2a24";
           ctx.font = sigFont(sSz, 500);
           drawTrackedText(ctx, fitTrackedText(ctx, sigTxt, leftZoneW, sSz * 0.06), px, cardY + cardH * 0.34, sSz * 0.06, "left");
-          const edLine = p.location ? `ED. 01/01 · ${p.location}` : "ARCHIVAL PRINT · ED. 01/01";
+          const edLine = locTxt ? `ED. 01/01 · ${locTxt}` : "ARCHIVAL PRINT · ED. 01/01";
           const eSz = fitTrackedFontSize(ctx, edLine, leftZoneW, Math.max(11, textScale * 0.0145), 9, 0.08, (sz) => monoFont(sz, 500));
-          ctx.fillStyle = "#857e73";
+          ctx.fillStyle = isDark ? "#71717a" : "#857e73";
           ctx.font = monoFont(eSz, 500);
           drawTrackedText(ctx, fitTrackedText(ctx, edLine, leftZoneW, eSz * 0.08), px, cardY + cardH * 0.68, eSz * 0.08, "left");
         } else {
           const edSz = Math.max(12, Math.round(textScale * 0.0165));
-          ctx.fillStyle = "#6d675d";
+          ctx.fillStyle = isDark ? "#a1a1aa" : "#6d675d";
           ctx.font = monoFont(edSz, 600);
           drawTrackedText(ctx, "ARCHIVAL PRINT", px, cardY + cardH * 0.36, edSz * 0.14, "left");
-          ctx.fillStyle = "#857e73";
+          ctx.fillStyle = isDark ? "#71717a" : "#857e73";
           ctx.font = monoFont(Math.round(edSz * 0.92), 500);
-          drawTrackedText(ctx, `ED. 01 / 01${p.location ? " · " + p.location : ""}`, px, cardY + cardH * 0.68, edSz * 0.08, "left");
+          drawTrackedText(ctx, `ED. 01 / 01${locTxt ? " · " + locTxt : ""}`, px, cardY + cardH * 0.68, edSz * 0.08, "left");
         }
+        ctx.restore();
       } else if (style === "palette") {
-        // 4. 🎨 胶片色卡 (Pantone 5-Color Extracted Film Palette Print)
+        // 4. 🎨 胶片色卡 (Pantone 5-Color Extracted Film Palette Print, Light/Dark + Cotton Paper + Seamless 3:4/1:1)
         if (!locPal) locPal = analyzeImageFast(img).palette;
-        const padX = Math.round(iw * 0.052);
+        const padX = Math.round(iw * 0.052 * padMul);
         const padTop = padX;
         const capSz = Math.round(Math.max(21, textScale * 0.031));
         const capTrack = capSz * 0.15;
@@ -6811,14 +7332,19 @@
         const swH = Math.round(Math.max(46, textScale * 0.072));
         const hexH = Math.round(textScale * 0.04);
         const metaH = Math.round(Math.max(58, textScale * 0.078));
-        const padBot = Math.round(textScale * 0.06);
+        const padBot = Math.round(textScale * 0.06 * padMul);
 
-        const cw = iw + padX * 2;
-        const ch = ih + padTop + swGapTop + swH + hexH + capBlockH + metaH + padBot;
-        canvas.width = cw; canvas.height = ch;
+        const natW = iw + padX * 2;
+        const natH = ih + padTop + swGapTop + swH + hexH + capBlockH + metaH + padBot;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
-        ctx.fillStyle = "#faf9f5";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = isDark ? "#111115" : "#faf9f5";
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, isDark);
+
+        ctx.save();
+        ctx.translate(dims.ox, dims.oy);
         ctx.drawImage(img, padX, padTop, iw, ih);
 
         const colors = (locPal && locPal.length ? locPal : ["#1e293b", "#475569", "#94a3b8", "#cbd5e1", "#e2e8f0"]).slice(0, 5);
@@ -6835,74 +7361,82 @@
           drawRoundRectPath(ctx, sx, swY, swW, swH, swRad);
           ctx.fillStyle = hex;
           ctx.fill();
-          ctx.strokeStyle = "rgba(0,0,0,0.08)";
+          ctx.strokeStyle = isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.restore();
 
-          ctx.fillStyle = "#52525b";
+          ctx.fillStyle = isDark ? "#a1a1aa" : "#52525b";
           ctx.font = monoFont(hexSz, 600);
           drawTrackedText(ctx, hex.toUpperCase(), sx + swW / 2, swY + swH + hexH * 0.62, hexSz * 0.06, "center");
         });
 
         let curY = swY + swH + hexH + Math.round(textScale * 0.02);
         if (capLines.length) {
-          ctx.fillStyle = "#18181b";
+          ctx.fillStyle = isDark ? "#f4f4f6" : "#18181b";
           ctx.font = serifFont(capSz, 500);
           let qy = curY + Math.round(capLineH * 0.45);
           capLines.forEach((ln) => {
-            drawTrackedText(ctx, ln, cw / 2, qy, capTrack, "center");
+            drawTrackedText(ctx, ln, natW / 2, qy, capTrack, "center");
             qy += capLineH;
           });
           curY += capBlockH;
         }
 
-        drawSoftHairline(ctx, padX, curY, iw, Math.max(1, Math.round(textScale * 0.001)), "rgba(24,24,27,0.12)");
+        drawSoftHairline(ctx, padX, curY, iw, Math.max(1, Math.round(textScale * 0.001)), isDark ? "rgba(255,255,255,0.14)" : "rgba(24,24,27,0.12)");
         const row1 = curY + Math.round(metaH * 0.44);
         const row2 = curY + Math.round(metaH * 0.8);
-        const lSz = fitTrackedFontSize(ctx, camTxt, iw * 0.48, Math.max(16, textScale * 0.023), 11, 0.06, (sz) => sansFont(sz, 700));
-        ctx.fillStyle = "#18181b";
+        const badgeSz = Math.round(Math.max(16, textScale * 0.024));
+        const bw = drawCameraBrandBadge(ctx, camTxt, padX, row1, badgeSz, isDark);
+        const bGap = Math.round(badgeSz * 0.36);
+        const lSz = fitTrackedFontSize(ctx, camTxt, iw * 0.48 - bw - bGap, Math.max(16, textScale * 0.023), 11, 0.06, (sz) => sansFont(sz, 700));
+        ctx.fillStyle = isDark ? "#f4f4f6" : "#18181b";
         ctx.font = sansFont(lSz, 700);
-        drawTrackedText(ctx, camTxt, padX, row1, lSz * 0.06, "left");
+        drawTrackedText(ctx, camTxt, padX + bw + bGap, row1, lSz * 0.06, "left");
 
-        const lSub = [lensClean, tm.date].filter(Boolean).join("  ·  ") || "COLOR PALETTE";
+        const lSub = [lensClean, dateTxt].filter(Boolean).join("  ·  ") || "COLOR PALETTE";
         const lsSz = fitTrackedFontSize(ctx, lSub, iw * 0.5, Math.max(12, textScale * 0.0155), 9.5, 0.03, (sz) => monoFont(sz, 500));
-        ctx.fillStyle = "#71717a";
+        ctx.fillStyle = isDark ? "#a1a1aa" : "#71717a";
         ctx.font = monoFont(lsSz, 500);
         drawTrackedText(ctx, lSub, padX, row2, lsSz * 0.03, "left");
 
         const rSz = fitTrackedFontSize(ctx, paramsStr, iw * 0.48, Math.max(15, textScale * 0.0205), 10.5, 0.03, (sz) => monoFont(sz, 700));
-        ctx.fillStyle = "#18181b";
+        ctx.fillStyle = isDark ? "#f4f4f6" : "#18181b";
         ctx.font = monoFont(rSz, 700);
-        drawTrackedText(ctx, paramsStr, cw - padX, row1, rSz * 0.03, "right");
+        drawTrackedText(ctx, paramsStr, natW - padX, row1, rSz * 0.03, "right");
 
-        if (sigTxt && p.location) {
-          const fullSample = `${p.location}  ·  ${sigTxt}`;
+        if (sigTxt && locTxt) {
+          const fullSample = `${locTxt}  ·  ${sigTxt}`;
           const baseSz = fitTrackedFontSize(ctx, fullSample, iw * 0.46, Math.max(12, textScale * 0.016), 9.5, 0.05, (sz) => monoFont(sz, 500));
           const sSz = Math.round(baseSz * 1.12);
           ctx.font = sigFont(sSz, 500);
           const wSig = measureTrackedText(ctx, sigTxt, sSz * 0.05);
           ctx.font = monoFont(baseSz, 500);
-          const locSep = `${p.location}  ·  `;
-          ctx.fillStyle = "#3f3f46";
+          const locSep = `${locTxt}  ·  `;
+          ctx.fillStyle = isDark ? "#e4e4e7" : "#3f3f46";
           ctx.font = sigFont(sSz, 500);
-          drawTrackedText(ctx, sigTxt, cw - padX, row2, sSz * 0.05, "right");
-          ctx.fillStyle = "#71717a";
+          drawTrackedText(ctx, sigTxt, natW - padX, row2, sSz * 0.05, "right");
+          ctx.fillStyle = isDark ? "#a1a1aa" : "#71717a";
           ctx.font = monoFont(baseSz, 500);
-          drawTrackedText(ctx, locSep, cw - padX - wSig, row2, baseSz * 0.05, "right");
+          drawTrackedText(ctx, locSep, natW - padX - wSig, row2, baseSz * 0.05, "right");
         } else {
-          const rSub = sigTxt || p.location || "DARKROOM COLOR CARD";
+          const rSub = sigTxt || locTxt || "DARKROOM COLOR CARD";
           const useSigStyle = Boolean(sigTxt);
           const rsSz = fitTrackedFontSize(ctx, rSub, iw * 0.46, Math.max(12, textScale * (useSigStyle ? 0.0195 : 0.0155)), 9.5, useSigStyle ? 0.06 : 0.05, (sz) => (useSigStyle ? sigFont(sz, 500) : monoFont(sz, 500)));
-          ctx.fillStyle = useSigStyle ? "#3f3f46" : "#71717a";
+          ctx.fillStyle = useSigStyle ? (isDark ? "#e4e4e7" : "#3f3f46") : (isDark ? "#a1a1aa" : "#71717a");
           ctx.font = useSigStyle ? sigFont(rsSz, 500) : monoFont(rsSz, 500);
-          drawTrackedText(ctx, rSub, cw - padX, row2, rsSz * (useSigStyle ? 0.06 : 0.05), "right");
+          drawTrackedText(ctx, rSub, natW - padX, row2, rsSz * (useSigStyle ? 0.06 : 0.05), "right");
         }
+        ctx.restore();
       } else if (style === "magazine") {
-        // 5. 📰 杂志封面 (High-Fashion Editorial Cover: Masthead + Issue Line + Vector Barcode)
-        const cw = iw, ch = ih;
+        // 5. 📰 杂志封面 (Full-Bleed Native 3:4 / 1:1 Editorial Cover: Masthead + Issue Line + Vector Barcode)
+        const crop = resolveFullBleedCrop(iw, ih, ratio);
+        const cw = crop.cw, ch = crop.ch;
+        const ts = Math.min(cw, Math.round(ch * 1.12));
         canvas.width = cw; canvas.height = ch;
-        ctx.drawImage(img, 0, 0, cw, ch);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, cw, ch);
 
         const topG = ctx.createLinearGradient(0, 0, 0, ch * 0.36);
         topG.addColorStop(0, "rgba(8,8,12,0.78)");
@@ -6919,11 +7453,11 @@
         ctx.fillRect(0, ch * 0.66, cw, ch * 0.34);
 
         const padX = Math.round(cw * 0.062);
-        const padTop = Math.round(textScale * 0.045);
+        const padTop = Math.round(ts * 0.045);
         ctx.textBaseline = "middle";
 
         const mastTxt = "DARKROOM";
-        const mastSz = fitTrackedFontSize(ctx, mastTxt, cw - padX * 2, Math.round(textScale * 0.115), 34, 0.24, (sz) => `700 ${sz}px Georgia, "Times New Roman", serif`);
+        const mastSz = fitTrackedFontSize(ctx, mastTxt, cw - padX * 2, Math.round(ts * 0.115), 34, 0.24, (sz) => `700 ${sz}px Georgia, "Times New Roman", serif`);
         ctx.save();
         ctx.shadowColor = "rgba(0,0,0,0.45)";
         ctx.shadowBlur = 14;
@@ -6935,22 +7469,22 @@
 
         const ruleY = mastY + Math.round(mastSz * 0.62);
         ctx.fillStyle = "rgba(255,255,255,0.62)";
-        ctx.fillRect(padX, ruleY, cw - padX * 2, Math.max(1.5, Math.round(textScale * 0.0014)));
-        const metaTopY = ruleY + Math.round(textScale * 0.028);
-        const issSz = Math.max(13, Math.round(textScale * 0.019));
+        ctx.fillRect(padX, ruleY, cw - padX * 2, Math.max(1.5, Math.round(ts * 0.0014)));
+        const metaTopY = ruleY + Math.round(ts * 0.028);
+        const issSz = Math.max(13, Math.round(ts * 0.019));
         ctx.save();
         ctx.shadowColor = "rgba(0,0,0,0.55)";
         ctx.shadowBlur = 8;
         ctx.font = monoFont(issSz, 600);
         ctx.fillStyle = "rgba(255,255,255,0.94)";
-        const yrMo = tm.ym ? `ISSUE ${tm.ym}` : "ISSUE 2026";
+        const yrMo = dateTxt ? `ISSUE ${dateTxt.slice(0, 7)}` : "ISSUE 2026";
         drawTrackedText(ctx, yrMo, padX, metaTopY, issSz * 0.14, "left");
         drawTrackedText(ctx, (p.album && p.album !== "默认画廊" ? p.album : "EDITION").toUpperCase(), cw / 2, metaTopY, issSz * 0.14, "center");
         drawTrackedText(ctx, camTxt.toUpperCase(), cw - padX, metaTopY, issSz * 0.1, "right");
         ctx.restore();
 
-        const padBot = Math.round(textScale * 0.055);
-        const bcW = Math.round(Math.max(96, textScale * 0.145));
+        const padBot = Math.round(ts * 0.055);
+        const bcW = Math.round(Math.max(96, ts * 0.145));
         const bcH = Math.round(bcW * 0.4);
         const bcSz = Math.max(10, Math.round(bcW * 0.082));
         const bcPad = Math.max(8, Math.round(bcW * 0.06));
@@ -6964,18 +7498,18 @@
         drawEditorialBarcode(ctx, bcX, bcY, bcW, bcH, "#111114");
         ctx.fillStyle = "#111114";
         ctx.font = monoFont(bcSz, 700);
-        drawTrackedText(ctx, (tm.date || "2026.01.01").replace(/\./g, ""), bcX + bcW / 2, bcY + bcH + Math.round(bcFootH * 0.58), bcSz * 0.18, "center");
+        drawTrackedText(ctx, (dateTxt || "2026.01.01").replace(/\./g, ""), bcX + bcW / 2, bcY + bcH + Math.round(bcFootH * 0.58), bcSz * 0.18, "center");
 
-        const maxLeftW = Math.max(160, bcX - padX - Math.round(textScale * 0.04));
-        const headline = captionTxt || p.location || "LIGHT & SHADOW";
-        const hlSz = fitTrackedFontSize(ctx, headline, maxLeftW, Math.max(24, textScale * 0.042), 16, 0.12, (sz) => serifFont(sz, 600));
+        const maxLeftW = Math.max(160, bcX - padX - Math.round(ts * 0.04));
+        const headline = captionTxt || locTxt || "LIGHT & SHADOW";
+        const hlSz = fitTrackedFontSize(ctx, headline, maxLeftW, Math.max(24, ts * 0.042), 16, 0.12, (sz) => serifFont(sz, 600));
         ctx.fillStyle = "#ffffff";
         ctx.font = serifFont(hlSz, 600);
         const hlLines = wrapTrackedLines(ctx, headline, maxLeftW, hlSz * 0.12, 2);
         const hlLineH = Math.round(hlSz * 1.38);
-        const hlFirstY = ch - padBot - Math.round(textScale * 0.044) - (hlLines.length - 1) * hlLineH;
+        const hlFirstY = ch - padBot - Math.round(ts * 0.044) - (hlLines.length - 1) * hlLineH;
         if (sigTxt) {
-          const kSz = fitTrackedFontSize(ctx, sigTxt, maxLeftW, Math.max(15, textScale * 0.022), 10.5, 0.08, (sz) => sigFont(sz, 500));
+          const kSz = fitTrackedFontSize(ctx, sigTxt, maxLeftW, Math.max(15, ts * 0.022), 10.5, 0.08, (sz) => sigFont(sz, 500));
           const kickerY = hlFirstY - Math.round(hlSz * 1.12);
           ctx.save();
           ctx.shadowColor = "rgba(0,0,0,0.6)";
@@ -6994,13 +7528,13 @@
         });
 
         const colophon = [paramsStr, lensClean].filter(Boolean).join("  ·  ");
-        const cSz = fitTrackedFontSize(ctx, colophon, maxLeftW, Math.max(12, textScale * 0.0175), 10, 0.05, (sz) => monoFont(sz, 500));
+        const cSz = fitTrackedFontSize(ctx, colophon, maxLeftW, Math.max(12, ts * 0.0175), 10, 0.05, (sz) => monoFont(sz, 500));
         ctx.fillStyle = "rgba(255,255,255,0.78)";
         ctx.font = monoFont(cSz, 500);
         drawTrackedText(ctx, colophon, padX, ch - padBot - Math.round(cSz * 0.3), cSz * 0.05, "left");
       } else if (style === "film") {
-        // 6. 🎞️ 胶片齿孔 (Authentic 35mm Kodak/Fuji Celluloid Strip with Real Sprockets & Amber Edge Codes)
-        const padSide = Math.round(iw * 0.042);
+        // 6. 🎞️ 胶片齿孔 (35mm Celluloid Strip with Real Sprockets, Amber Edge Codes & Silver Grain + Seamless 3:4/1:1)
+        const padSide = Math.round(iw * 0.042 * padMul);
         const sprockBand = Math.round(Math.max(48, textScale * 0.068));
         const topCodeH = Math.round(Math.max(36, textScale * 0.048));
         const capSz = Math.round(Math.max(22, textScale * 0.033));
@@ -7010,21 +7544,25 @@
         const capLineH = Math.round(capSz * 1.52);
         const botCodeH = Math.round(Math.max(46, textScale * 0.056)) + (capLines.length ? (capLines.length * capLineH + Math.round(textScale * 0.046)) : 0);
 
-        const cw = iw + padSide * 2;
-        const ch = sprockBand + topCodeH + ih + botCodeH + sprockBand;
-        canvas.width = cw; canvas.height = ch;
+        const natW = iw + padSide * 2;
+        const natH = sprockBand + topCodeH + ih + botCodeH + sprockBand;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
         ctx.fillStyle = "#111113";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, true);
 
+        ctx.save();
+        ctx.translate(dims.ox, dims.oy);
         const drawSprockets = (bandY) => {
           const holeW = Math.round(textScale * 0.036);
           const holeH = Math.round(sprockBand * 0.48);
           const holeR = Math.round(holeH * 0.22);
           const pitch = Math.round(holeW * 1.95);
-          const count = Math.max(6, Math.floor((cw - padSide) / pitch));
+          const count = Math.max(6, Math.floor((natW - padSide) / pitch));
           const totalW = (count - 1) * pitch + holeW;
-          const startX = (cw - totalW) / 2;
+          const startX = (natW - totalW) / 2;
           const hy = bandY + (sprockBand - holeH) / 2;
           for (let i = 0; i < count; i++) {
             const hx = startX + i * pitch;
@@ -7037,7 +7575,7 @@
           }
         };
         drawSprockets(0);
-        drawSprockets(ch - sprockBand);
+        drawSprockets(natH - sprockBand);
 
         const py = sprockBand + topCodeH;
         const gateR = Math.round(Math.max(4, textScale * 0.005));
@@ -7058,13 +7596,13 @@
         const topCodeY = sprockBand + topCodeH * 0.48;
         const frameNo = String((G.viewerIdx >= 0 ? G.viewerIdx + 1 : 24)).padStart(2, "0");
         const topLeftTxt = `▶ ${frameNo}A   ${camTxt.toUpperCase()}`;
-        const topRightTxt = sigTxt ? [sigTxt, tm.date || "35MM"].filter(Boolean).join("  ·  ") : [tm.date, "35MM"].filter(Boolean).join("  ·  ");
+        const topRightTxt = sigTxt ? [sigTxt, dateTxt || "35MM"].filter(Boolean).join("  ·  ") : [dateTxt, "35MM"].filter(Boolean).join("  ·  ");
         const tlSz = fitTrackedFontSize(ctx, topLeftTxt, iw * 0.48, codeSz, 9.5, 0.06, (sz) => monoFont(sz, 700));
         const trSz = fitTrackedFontSize(ctx, topRightTxt, iw * 0.48, codeSz, 9.5, 0.06, (sz) => monoFont(sz, 700));
         const topFinalSz = Math.min(tlSz, trSz);
         ctx.font = monoFont(topFinalSz, 700);
         drawTrackedText(ctx, topLeftTxt, padSide + 4, topCodeY, topFinalSz * 0.06, "left");
-        drawTrackedText(ctx, topRightTxt, cw - padSide - 4, topCodeY, topFinalSz * 0.06, "right");
+        drawTrackedText(ctx, topRightTxt, natW - padSide - 4, topCodeY, topFinalSz * 0.06, "right");
 
         let by = py + ih;
         if (capLines.length) {
@@ -7072,43 +7610,49 @@
           ctx.fillStyle = "#f2ede4";
           ctx.font = serifFont(capSz, 500);
           capLines.forEach((ln) => {
-            drawTrackedText(ctx, ln, cw / 2, by + Math.round(capLineH * 0.4), capTrack, "center");
+            drawTrackedText(ctx, ln, natW / 2, by + Math.round(capLineH * 0.4), capTrack, "center");
             by += capLineH;
           });
         }
-        const botSpecY = ch - sprockBand - Math.round(textScale * 0.028);
-        const filmSpec = [paramsStr, lensClean, p.location].filter(Boolean).join("   ·   ");
+        const botSpecY = natH - sprockBand - Math.round(textScale * 0.028);
+        const filmSpec = [paramsStr, lensClean, locTxt].filter(Boolean).join("   ·   ");
         const fsSz = fitTrackedFontSize(ctx, filmSpec, iw * 0.96, codeSz, 10, 0.07, (sz) => monoFont(sz, 700));
         ctx.fillStyle = amber;
         ctx.font = monoFont(fsSz, 700);
-        drawTrackedText(ctx, filmSpec, cw / 2, botSpecY, fsSz * 0.07, "center");
+        drawTrackedText(ctx, filmSpec, natW / 2, botSpecY, fsSz * 0.07, "center");
+        ctx.restore();
       } else if (style === "cinema") {
-        // 7. 🎬 电影台词 (Widescreen Theater Letterbox + Warm Movie Subtitles)
-        const sidePad = Math.round(iw * 0.028);
-        const topBarH = Math.round(Math.max(66, textScale * 0.088));
+        // 7. 🎬 电影台词 (Widescreen Theater Letterbox + Warm Movie Subtitles + Seamless 3:4/1:1)
+        const sidePad = Math.round(iw * 0.028 * padMul);
+        const topBarH = Math.round(Math.max(66, textScale * 0.088 * padMul));
         const capSz = Math.round(Math.max(24, textScale * 0.036));
         const capTrack = capSz * 0.14;
         ctx.font = serifFont(capSz, 500);
         const capLines = captionTxt ? wrapTrackedLines(ctx, captionTxt, iw * 0.88, capTrack, 2) : [];
         const capLineH = Math.round(capSz * 1.5);
-        const botBarH = Math.round(Math.max(115, textScale * 0.145)) + (capLines.length > 1 ? capLineH : 0);
+        const botBarH = Math.round(Math.max(115, textScale * 0.145 * padMul)) + (capLines.length > 1 ? capLineH : 0);
 
-        const cw = iw + sidePad * 2;
-        const ch = topBarH + ih + botBarH;
-        canvas.width = cw; canvas.height = ch;
+        const natW = iw + sidePad * 2;
+        const natH = topBarH + ih + botBarH;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
         ctx.fillStyle = "#08080a";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, true);
+
+        ctx.save();
+        ctx.translate(dims.ox, dims.oy);
         ctx.drawImage(img, sidePad, topBarH, iw, ih);
 
         ctx.strokeStyle = "rgba(255,255,255,0.09)";
         ctx.lineWidth = 1;
         ctx.strokeRect(sidePad, topBarH, iw, ih);
 
-        const cx = cw / 2;
+        const cx = natW / 2;
         ctx.textBaseline = "middle";
 
-        const topCredit = [camTxt.toUpperCase(), paramsStr.toUpperCase(), tm.date].filter(Boolean).join("   ·   ");
+        const topCredit = [camTxt.toUpperCase(), paramsStr.toUpperCase(), dateTxt].filter(Boolean).join("   ·   ");
         const tcSz = fitTrackedFontSize(ctx, topCredit, iw * 0.92, Math.max(13, textScale * 0.0175), 10, 0.1, (sz) => monoFont(sz, 500));
         ctx.fillStyle = "rgba(255,255,255,0.72)";
         ctx.font = monoFont(tcSz, 500);
@@ -7124,14 +7668,14 @@
             sy += capLineH;
           });
         } else {
-          const fallbackSub = p.location ? `—  ${p.location}  —` : camTxt;
+          const fallbackSub = locTxt ? `—  ${locTxt}  —` : camTxt;
           ctx.fillStyle = "#f8e7bc";
           ctx.font = serifFont(capSz, 500);
           drawTrackedText(ctx, fallbackSub, cx, botCenterY - Math.round(textScale * 0.012), capSz * 0.16, "center");
         }
 
-        const cineRest = [p.location, lensClean].filter(Boolean).join("   ·   ");
-        const cineY = ch - Math.round(botBarH * 0.2);
+        const cineRest = [locTxt, lensClean].filter(Boolean).join("   ·   ");
+        const cineY = natH - Math.round(botBarH * 0.2);
         if (sigTxt && cineRest) {
           const fullSample = `${sigTxt}   ·   ${cineRest}`;
           const mSz = fitTrackedFontSize(ctx, fullSample, iw * 0.9, Math.max(13, textScale * 0.0175), 10, 0.08, (sz) => monoFont(sz, 500));
@@ -7152,37 +7696,42 @@
           ctx.fillStyle = "rgba(255,255,255,0.68)";
           drawTrackedText(ctx, cineRest, sx + wSig + wSep, cineY, mSz * 0.08, "left");
         } else {
-          const subWhisper = sigTxt || cineRest || tm.date || "DARKROOM CINEMA";
+          const subWhisper = sigTxt || cineRest || dateTxt || "DARKROOM CINEMA";
           const useCineSig = Boolean(sigTxt);
           const swSz = fitTrackedFontSize(ctx, subWhisper, iw * 0.9, Math.max(13, textScale * (useCineSig ? 0.021 : 0.017)), 10, 0.08, (sz) => (useCineSig ? sigFont(sz, 500) : monoFont(sz, 500)));
           ctx.fillStyle = useCineSig ? "rgba(255,250,240,0.88)" : "rgba(255,255,255,0.66)";
           ctx.font = useCineSig ? sigFont(swSz, 500) : monoFont(swSz, 500);
           drawTrackedText(ctx, subWhisper, cx, cineY, swSz * 0.08, "center");
         }
+        ctx.restore();
       } else if (style === "vertical") {
-        // 8. 📜 东方竖排 (Xuan Rice-Paper Canvas + Vertical Chinese Poetry + Vermilion Red Seal Stamp)
-        const padOuter = Math.round(iw * 0.052);
+        // 8. 📜 东方竖排 (Xuan Rice-Paper / Ink-Slab Obsidian + Vertical Chinese Poetry + Vermilion Seal + Seamless 3:4/1:1)
+        const padOuter = Math.round(iw * 0.052 * padMul);
         const rightColW = Math.round(Math.max(170, textScale * 0.24));
         const botBarH = Math.round(Math.max(66, textScale * 0.082));
-        const cw = padOuter + iw + rightColW + padOuter;
-        const ch = padOuter + ih + botBarH + padOuter;
-        canvas.width = cw; canvas.height = ch;
+        const natW = padOuter + iw + rightColW + padOuter;
+        const natH = padOuter + ih + botBarH + padOuter;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
-        ctx.fillStyle = "#f5f1e8";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = isDark ? "#131210" : "#f5f1e8";
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, isDark);
 
         ctx.save();
-        ctx.shadowColor = "rgba(35,30,22,0.12)";
+        ctx.translate(dims.ox, dims.oy);
+        ctx.save();
+        ctx.shadowColor = isDark ? "rgba(0,0,0,0.45)" : "rgba(35,30,22,0.12)";
         ctx.shadowBlur = Math.round(baseDim * 0.014);
         ctx.shadowOffsetY = Math.round(baseDim * 0.005);
         ctx.drawImage(img, padOuter, padOuter, iw, ih);
         ctx.restore();
-        ctx.strokeStyle = "rgba(35,30,22,0.16)";
+        ctx.strokeStyle = isDark ? "rgba(245,241,232,0.18)" : "rgba(35,30,22,0.16)";
         ctx.lineWidth = Math.max(1.2, Math.round(baseDim * 0.0009));
         ctx.strokeRect(padOuter, padOuter, iw, ih);
 
         const colCenterX = padOuter + iw + rightColW * 0.52;
-        const vText = captionTxt || p.location || "光影留痕";
+        const vText = captionTxt || locTxt || "光影留痕";
         const vChars = Array.from(vText);
         const maxCharsPerCol = Math.max(8, Math.min(14, Math.floor((ih * 0.68) / Math.max(24, textScale * 0.044))));
         const cols = [];
@@ -7195,7 +7744,7 @@
 
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = "#1f1d1a";
+        ctx.fillStyle = isDark ? "#f2ece1" : "#1f1d1a";
         ctx.font = serifFont(vSz, 500);
 
         const startTopY = padOuter + Math.round(ih * 0.14);
@@ -7213,7 +7762,7 @@
           lastCharY = cy;
         });
 
-        const sealChars = extractSealChars(p.location, captionTxt);
+        const sealChars = extractSealChars(locTxt, captionTxt);
         const sealW = Math.round(Math.max(26, vSz * 1.05));
         const sealH = Math.round(sealW * 1.48);
         const sealX = lastColX - sealW / 2;
@@ -7232,14 +7781,14 @@
         ctx.fillText(sealChars[1], lastColX, sealY + sealH * 0.71);
         ctx.restore();
 
-        if (tm.date) {
+        if (dateTxt) {
           const dtSz = Math.round(Math.max(11, textScale * 0.0155));
           ctx.save();
-          ctx.translate(cw - padOuter * 0.75, padOuter + Math.round(ih * 0.06));
+          ctx.translate(natW - padOuter * 0.75, padOuter + Math.round(ih * 0.06));
           ctx.rotate(Math.PI / 2);
-          ctx.fillStyle = "#918a7e";
+          ctx.fillStyle = isDark ? "#9a9387" : "#918a7e";
           ctx.font = monoFont(dtSz, 500);
-          drawTrackedText(ctx, tm.date, 0, 0, dtSz * 0.12, "left");
+          drawTrackedText(ctx, dateTxt, 0, 0, dtSz * 0.12, "left");
           ctx.restore();
         }
 
@@ -7247,21 +7796,22 @@
         const fullSpec = [camTxt, lensClean, paramsStr].filter(Boolean).join("  ·  ");
         const specMaxW = sigTxt ? Math.round(iw * 0.92) : Math.round(iw * 0.98);
         const fsSz = fitTrackedFontSize(ctx, fullSpec, specMaxW, Math.max(14, textScale * 0.0195), 10, 0.04, (sz) => monoFont(sz, 500));
-        ctx.fillStyle = "#575148";
+        ctx.fillStyle = isDark ? "#b5ada0" : "#575148";
         ctx.font = monoFont(fsSz, 500);
         drawTrackedText(ctx, fitTrackedText(ctx, fullSpec, specMaxW, fsSz * 0.04), padOuter, barY, fsSz * 0.04, "left");
         if (sigTxt) {
           const sigMaxW = Math.max(110, rightColW + Math.round(iw * 0.08));
           const vsSz = fitTrackedFontSize(ctx, sigTxt, sigMaxW, Math.max(16, textScale * 0.025), 11, 0.06, (sz) => sigFont(sz, 500));
-          ctx.fillStyle = "#35302a";
+          ctx.fillStyle = isDark ? "#ebe4d8" : "#35302a";
           ctx.font = sigFont(vsSz, 500);
-          drawTrackedText(ctx, fitTrackedText(ctx, sigTxt, sigMaxW, vsSz * 0.06), cw - padOuter, barY, vsSz * 0.06, "right");
+          drawTrackedText(ctx, fitTrackedText(ctx, sigTxt, sigMaxW, vsSz * 0.06), natW - padOuter, barY, vsSz * 0.06, "right");
         }
+        ctx.restore();
       } else if (style === "polaroid") {
-        // 9. 📸 拍立得 (Floating 3D Instant Polaroid Card over Soft Pastel Ambient Backdrop)
+        // 9. 📸 拍立得 (Floating 3D Instant Polaroid / Black Instax Card over Continuous Ambient Bokeh — Zero Seams!)
         if (!locBlur) locBlur = createAmbientBlurCanvas(img);
         if (!locPal) locPal = analyzeImageFast(img).palette;
-        const outerPad = Math.round(iw * 0.085);
+        const outerPad = Math.round(iw * 0.085 * padMul);
         const cardPad = Math.round(iw * 0.048);
         const capSz = Math.round(Math.max(24, textScale * 0.036));
         const capTrack = capSz * 0.14;
@@ -7272,29 +7822,36 @@
         const chinH = Math.round(Math.max(185, textScale * (sigTxt ? 0.275 : 0.245))) + (capLines.length > 1 ? capLineH : 0);
         const cardW = iw + cardPad * 2;
         const cardH = ih + cardPad + chinH;
-        const cw = cardW + outerPad * 2;
-        const ch = cardH + outerPad * 2;
+        const dims = resolveSheetDims(cardW + outerPad * 2, cardH + outerPad * 2, ratio);
+        const cw = dims.cw, ch = dims.ch;
+        const cardX = Math.round((cw - cardW) / 2);
+        const cardY = Math.round((ch - cardH) / 2);
         canvas.width = cw; canvas.height = ch;
 
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(locBlur, -cw * 0.08, -ch * 0.08, cw * 1.16, ch * 1.16);
-        ctx.fillStyle = "rgba(246,244,239,0.74)";
+        ctx.fillStyle = isDark ? "rgba(10,12,16,0.68)" : "rgba(246,244,239,0.74)";
         ctx.fillRect(0, 0, cw, ch);
 
         ctx.save();
-        ctx.shadowColor = "rgba(24,20,16,0.22)";
+        ctx.shadowColor = isDark ? "rgba(0,0,0,0.58)" : "rgba(24,20,16,0.22)";
         ctx.shadowBlur = Math.round(textScale * 0.06);
         ctx.shadowOffsetY = Math.round(textScale * 0.025);
-        drawRoundRectPath(ctx, outerPad, outerPad, cardW, cardH, Math.round(textScale * 0.012));
-        ctx.fillStyle = "#fdfcf9";
+        drawRoundRectPath(ctx, cardX, cardY, cardW, cardH, Math.round(textScale * 0.012));
+        ctx.fillStyle = isDark ? "#17171c" : "#fdfcf9";
         ctx.fill();
         ctx.restore();
+        ctx.save();
+        drawRoundRectPath(ctx, cardX, cardY, cardW, cardH, Math.round(textScale * 0.012));
+        ctx.clip();
+        fillPaperTexture(ctx, cw, ch, isDark);
+        ctx.restore();
 
-        const px = outerPad + cardPad;
-        const py = outerPad + cardPad;
+        const px = cardX + cardPad;
+        const py = cardY + cardPad;
         ctx.drawImage(img, px, py, iw, ih);
-        ctx.strokeStyle = "rgba(20,20,20,0.1)";
+        ctx.strokeStyle = isDark ? "rgba(255,255,255,0.12)" : "rgba(20,20,20,0.1)";
         ctx.lineWidth = Math.max(1.2, Math.round(baseDim * 0.001));
         ctx.strokeRect(px, py, iw, ih);
 
@@ -7302,8 +7859,8 @@
         ctx.textBaseline = "middle";
         let y = py + ih + Math.round(chinH * (sigTxt ? 0.24 : 0.28));
 
-        const noteLines = capLines.length ? capLines : [p.location || camTxt];
-        ctx.fillStyle = "#262421";
+        const noteLines = capLines.length ? capLines : [locTxt || camTxt];
+        ctx.fillStyle = isDark ? "#f4f2ec" : "#262421";
         ctx.font = serifFont(capSz, 500);
         noteLines.forEach((ln) => {
           drawTrackedText(ctx, ln, cx, y, capTrack, "center");
@@ -7325,19 +7882,19 @@
 
         if (sigTxt) {
           const psSz = fitTrackedFontSize(ctx, sigTxt, iw * 0.82, Math.max(15, textScale * 0.023), 11, 0.07, (sz) => sigFont(sz, 500));
-          ctx.fillStyle = "#3f3b35";
+          ctx.fillStyle = isDark ? "#e4e0d8" : "#3f3b35";
           ctx.font = sigFont(psSz, 500);
           drawTrackedText(ctx, sigTxt, cx, py + ih + chinH - Math.round(chinH * 0.255), psSz * 0.07, "center");
         }
 
-        const stamp = [camTxt, paramsStr, tm.date, p.location].filter(Boolean).join("  ·  ");
+        const stamp = [camTxt, paramsStr, dateTxt, locTxt].filter(Boolean).join("  ·  ");
         const stSz = fitTrackedFontSize(ctx, stamp, iw * 0.94, Math.max(13, textScale * 0.018), 10, 0.04, (sz) => monoFont(sz, 500));
-        ctx.fillStyle = "#6b665e";
+        ctx.fillStyle = isDark ? "#a19d95" : "#6b665e";
         ctx.font = monoFont(stSz, 500);
         drawTrackedText(ctx, stamp, cx, py + ih + chinH - Math.round(chinH * 0.115), stSz * 0.04, "center");
       } else {
-        // 10. 🔴 经典徕卡 (Refined Swiss Minimalist Brand Print)
-        const padX = Math.round(iw * 0.048);
+        // 10. 🔴 经典徕卡 (Swiss Minimalist Brand Print — Supports Light/Dark + Vector Brand Badge + Cotton Grain + Seamless 3:4/1:1)
+        const padX = Math.round(iw * 0.048 * padMul);
         const padTop = padX;
 
         const capSz = Math.round(Math.max(22, textScale * 0.034));
@@ -7351,24 +7908,34 @@
 
         const barTopPad = Math.round(textScale * (capLines.length ? 0.038 : 0.046));
         const barInnerH = Math.round(Math.max(54, textScale * 0.068));
-        const barBotPad = Math.round(textScale * 0.048);
+        const barBotPad = Math.round(textScale * 0.048 * padMul);
         const footerH = capBlockH + barTopPad + barInnerH + barBotPad;
-        const cw = iw + padX * 2;
-        const ch = ih + padTop + footerH;
-        canvas.width = cw; canvas.height = ch;
+        const natW = iw + padX * 2;
+        const natH = ih + padTop + footerH;
+        const dims = resolveSheetDims(natW, natH, ratio);
+        canvas.width = dims.cw; canvas.height = dims.ch;
 
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = isDark ? "#101014" : "#ffffff";
+        ctx.fillRect(0, 0, dims.cw, dims.ch);
+        fillPaperTexture(ctx, dims.cw, dims.ch, isDark);
+
+        ctx.save();
+        ctx.translate(dims.ox, dims.oy);
         ctx.drawImage(img, padX, padTop, iw, ih);
+        if (isDark) {
+          ctx.strokeStyle = "rgba(255,255,255,0.1)";
+          ctx.lineWidth = Math.max(1, Math.round(textScale * 0.001));
+          ctx.strokeRect(padX + 0.5, padTop + 0.5, iw - 1, ih - 1);
+        }
 
         let curY = padTop + ih;
         if (capLines.length) {
           ctx.textBaseline = "middle";
-          ctx.fillStyle = "#1c1c1e";
+          ctx.fillStyle = isDark ? "#f4f4f6" : "#1c1c1e";
           ctx.font = serifFont(capSz, 500);
           let qy = curY + capTopGap + Math.round(capLineH * 0.46);
           capLines.forEach((ln) => {
-            drawTrackedText(ctx, ln, cw / 2, qy, capTrack, "center");
+            drawTrackedText(ctx, ln, natW / 2, qy, capTrack, "center");
             qy += capLineH;
           });
           curY += capBlockH;
@@ -7378,19 +7945,19 @@
             curY,
             Math.round(iw * 0.88),
             Math.max(1, Math.round(textScale * 0.0011)),
-            "rgba(20,20,24,0.12)"
+            isDark ? "rgba(255,255,255,0.14)" : "rgba(20,20,24,0.12)"
           );
         }
 
         const cy = curY + barTopPad + barInnerH * 0.5;
-        const rightX = cw - padX;
+        const rightX = natW - padX;
         const maxRightW = iw * 0.52;
         const paramSz = fitTrackedFontSize(ctx, paramsStr, maxRightW, Math.max(16, textScale * 0.0235), 11, 0.025, (sz) => monoFont(sz, 700));
-        const leicaDual = Boolean(sigTxt && p.location);
-        const leicaSigOnly = Boolean(sigTxt && !p.location);
-        const rightSub = [p.location, sigTxt].filter(Boolean).join("  ·  ") || "DARKROOM ARCHIVE";
+        const leicaDual = Boolean(sigTxt && locTxt);
+        const leicaSigOnly = Boolean(sigTxt && !locTxt);
+        const rightSub = [locTxt, sigTxt].filter(Boolean).join("  ·  ") || "DARKROOM ARCHIVE";
         const rightSubTrack = leicaSigOnly ? 0.06 : 0.07;
-        const rightSubFontFn = (sz) => (leicaSigOnly ? sigFont(sz, 500) : (p.location ? serifFont(sz, 500) : monoFont(sz, 500)));
+        const rightSubFontFn = (sz) => (leicaSigOnly ? sigFont(sz, 500) : (locTxt ? serifFont(sz, 500) : monoFont(sz, 500)));
         const rightSubSz = fitTrackedFontSize(ctx, rightSub, maxRightW, Math.max(12, Math.round(paramSz * (leicaSigOnly ? 0.8 : 0.68))), 10, rightSubTrack, rightSubFontFn);
         const leicaSigSz = Math.round(rightSubSz * 1.14);
 
@@ -7403,7 +7970,7 @@
           ctx.font = sigFont(leicaSigSz, 500);
           wLeicaSig = measureTrackedText(ctx, sigTxt, leicaSigSz * 0.05);
           ctx.font = serifFont(rightSubSz, 500);
-          wSub = measureTrackedText(ctx, `${p.location}  ·  `, rightSubSz * 0.06) + wLeicaSig;
+          wSub = measureTrackedText(ctx, `${locTxt}  ·  `, rightSubSz * 0.06) + wLeicaSig;
         } else {
           ctx.font = rightSubFontFn(rightSubSz);
           wSub = measureTrackedText(ctx, rightSub, rightSubSz * rightSubTrack);
@@ -7417,19 +7984,19 @@
         const row1Y = cy - Math.round(barInnerH * 0.24);
         const row2Y = cy + Math.round(barInnerH * 0.28);
 
-        ctx.fillStyle = "#18181b";
+        ctx.fillStyle = isDark ? "#f4f4f6" : "#18181b";
         ctx.font = monoFont(paramSz, 700);
         drawTrackedText(ctx, paramsStr, rightX, row1Y, paramSz * 0.025, "right");
 
         if (leicaDual) {
-          ctx.fillStyle = "#424248";
+          ctx.fillStyle = isDark ? "#d4d4d8" : "#424248";
           ctx.font = sigFont(leicaSigSz, 500);
           drawTrackedText(ctx, sigTxt, rightX, row2Y, leicaSigSz * 0.05, "right");
-          ctx.fillStyle = "#76767c";
+          ctx.fillStyle = isDark ? "#9ca3af" : "#76767c";
           ctx.font = serifFont(rightSubSz, 500);
-          drawTrackedText(ctx, `${p.location}  ·  `, rightX - wLeicaSig, row2Y, rightSubSz * 0.06, "right");
+          drawTrackedText(ctx, `${locTxt}  ·  `, rightX - wLeicaSig, row2Y, rightSubSz * 0.06, "right");
         } else {
-          ctx.fillStyle = leicaSigOnly ? "#424248" : "#6e6e73";
+          ctx.fillStyle = leicaSigOnly ? (isDark ? "#d4d4d8" : "#424248") : (isDark ? "#9ca3af" : "#6e6e73");
           ctx.font = rightSubFontFn(rightSubSz);
           drawTrackedText(ctx, rightSub, rightX, row2Y, rightSubSz * rightSubTrack, "right");
         }
@@ -7437,28 +8004,155 @@
         ctx.fillStyle = "#e20613";
         ctx.fillRect(barX, row1Y - Math.round(paramSz * 0.42), barW, (row2Y - row1Y) + Math.round(paramSz * 0.86));
 
-        const dotR = Math.max(4, Math.round(paramSz * 0.25));
-        const titleOffset = dotR * 2 + Math.round(paramSz * 0.42);
+        const badgeSz = Math.round(Math.max(16, textScale * 0.027));
+        const bw = drawCameraBrandBadge(ctx, camTxt, padX, row1Y, badgeSz, isDark);
+        const titleOffset = bw + Math.round(paramSz * 0.42);
         const titleSz = fitTrackedFontSize(ctx, camTxt, maxLeftW - titleOffset, Math.max(18, textScale * 0.027), 12, 0.05, (sz) => sansFont(sz, 700));
 
-        ctx.fillStyle = "#e20613";
-        ctx.beginPath();
-        ctx.arc(padX + dotR, row1Y, dotR, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = "#141416";
+        ctx.fillStyle = isDark ? "#f4f4f6" : "#141416";
         ctx.font = sansFont(titleSz, 700);
         drawTrackedText(ctx, fitTrackedText(ctx, camTxt, maxLeftW - titleOffset, titleSz * 0.05), padX + titleOffset, row1Y, titleSz * 0.05, "left");
 
-        const leftSub = [lensClean, tm.date].filter(Boolean).join("  ·  ") || p.title || "";
+        const leftSub = [lensClean, dateTxt].filter(Boolean).join("  ·  ") || p.title || "";
         const leftSubSz = fitTrackedFontSize(ctx, leftSub, maxLeftW, Math.max(12, Math.round(titleSz * 0.58)), 10, 0.02, (sz) => monoFont(sz, 500));
-        ctx.fillStyle = "#6e6e73";
+        ctx.fillStyle = isDark ? "#a1a1aa" : "#6e6e73";
         ctx.font = monoFont(leftSubSz, 500);
         drawTrackedText(ctx, fitTrackedText(ctx, leftSub, maxLeftW, leftSubSz * 0.02), padX, row2Y, leftSubSz * 0.02, "left");
+        ctx.restore();
       }
 
-      const finalCanvas = style === "blur" ? canvas : applyAspectRatioCanvas(canvas, style, ratio, locBlur);
-      return { canvas: finalCanvas, blurCanvas: locBlur, palette: locPal };
+      return { canvas, blurCanvas: locBlur, palette: locPal };
+    }
+
+    const IS_IOS_TOUCH = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const IS_IOS_PWA = Boolean(window.navigator.standalone === true || (IS_IOS_TOUCH && window.matchMedia && window.matchMedia("(display-mode: standalone)").matches));
+
+    function canvasToJpegBlobSafe(srcCanvas, quality = 0.95, timeoutMs = 6000) {
+      let target = srcCanvas;
+      const maxPixels = IS_IOS_TOUCH ? 11500000 : 28000000;
+      const curPixels = target.width * target.height;
+      if (curPixels > maxPixels) {
+        const sc = Math.sqrt(maxPixels / curPixels);
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(target.width * sc));
+        c.height = Math.max(1, Math.round(target.height * sc));
+        const cx = c.getContext("2d");
+        cx.imageSmoothingEnabled = true;
+        cx.imageSmoothingQuality = "high";
+        cx.drawImage(target, 0, 0, c.width, c.height);
+        target = c;
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const done = (b) => { if (!settled) { settled = true; clearTimeout(timer); resolve(b || null); } };
+        const timer = setTimeout(() => done(null), timeoutMs);
+        try {
+          target.toBlob((b) => done(b), "image/jpeg", quality);
+        } catch (_) {
+          done(null);
+        }
+      });
+    }
+
+    function loadImgWithTimeout(src, timeoutMs = 10000) {
+      return new Promise((resolve, reject) => {
+        const im = new Image();
+        im.crossOrigin = "anonymous";
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            im.onload = im.onerror = null;
+            reject(new Error("图片加载超时"));
+          }
+        }, timeoutMs);
+        im.onload = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (im.naturalWidth > 0 && im.naturalHeight > 0) resolve(im);
+          else reject(new Error("图片尺寸异常"));
+        };
+        im.onerror = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error("图片加载失败"));
+        };
+        im.src = src;
+      });
+    }
+
+    // Load high-res source image via fast 3200px server WebP (avoids 37MB raw PNG stalls & iOS 16.7MP canvas cap!)
+    async function loadWmSourceImage(p, maxDim = 3200) {
+      const safeMax = IS_IOS_TOUCH ? Math.min(maxDim, 2400) : Math.min(maxDim, 3200);
+      const tryUrls = [
+        `/api/gallery/thumb?path=${encodeURIComponent(p.rel)}&w=3200&v=${p.mtime || 0}_${p.size || 0}`,
+        `/api/gallery/thumb?path=${encodeURIComponent(p.rel)}&w=1800&v=${p.mtime || 0}_${p.size || 0}`,
+      ];
+      let loaded = null;
+      for (const src of tryUrls) {
+        try {
+          loaded = await loadImgWithTimeout(src, 10000);
+          if (loaded) break;
+        } catch (_) {}
+      }
+      if (!loaded) throw new Error("高清图加载超时");
+      const iw = loaded.naturalWidth, ih = loaded.naturalHeight;
+      if (Math.max(iw, ih) <= safeMax) return loaded;
+      const sc = safeMax / Math.max(iw, ih);
+      const c = document.createElement("canvas");
+      c.width = Math.round(iw * sc);
+      c.height = Math.round(ih * sc);
+      const cx = c.getContext("2d");
+      cx.imageSmoothingEnabled = true;
+      cx.imageSmoothingQuality = "high";
+      cx.drawImage(loaded, 0, 0, c.width, c.height);
+      return c;
+    }
+
+    function currentWmRenderOpts() {
+      return {
+        ratio: G.wmRatio,
+        tone: G.wmTone,
+        pad: G.wmPad,
+        showExif: G.wmShowExif,
+        showLens: G.wmShowLens,
+        showDate: G.wmShowDate,
+        showLoc: G.wmShowLoc,
+        location: $("wmLocInput").value.trim(),
+        signature: $("wmSigInput").value.trim(),
+      };
+    }
+
+    function syncWmControlUI() {
+      const strip = $("wmStyleStrip");
+      strip.querySelectorAll("[data-wm-st]").forEach((b) => {
+        b.className = b.getAttribute("data-wm-st") === G.wmStyle ? "g-btn accent" : "g-btn";
+      });
+      requestAnimationFrame(() => {
+        const act = strip.querySelector(".g-btn.accent");
+        if (act && strip.scrollWidth > strip.clientWidth + 4) {
+          try { act.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" }); } catch (_) {}
+        }
+        syncStripScrollFade(strip);
+      });
+      $("wmRatioPills").querySelectorAll("[data-wm-ratio]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-wm-ratio") === G.wmRatio);
+      });
+      $("wmTonePills").querySelectorAll("[data-wm-tone]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-wm-tone") === G.wmTone);
+      });
+      $("wmPadPills").querySelectorAll("[data-wm-pad]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-wm-pad") === G.wmPad);
+      });
+      $("wmShowExifChk").checked = G.wmShowExif;
+      $("wmShowLensChk").checked = G.wmShowLens;
+      $("wmShowDateChk").checked = G.wmShowDate;
+      $("wmShowLocChk").checked = G.wmShowLoc;
+      $("wmHdExportChk").checked = G.wmHdExport;
+      $("wmDownloadBtn").textContent = G.wmHdExport ? "💾 保存超清分享图" : "💾 保存分享图";
+      $("wmNativeShareBtn").textContent = G.wmHdExport ? "📤 超清存相册 / 分享" : "📤 存相册 / 分享";
     }
 
     async function renderWatermarkFrame(style) {
@@ -7467,13 +8161,7 @@
       if (!ALL_WM_STYLES.includes(style)) style = "blur";
       G.wmStyle = style;
       localStorage.setItem("gal_wm_style", style);
-      $("wmStyleStrip").querySelectorAll("[data-wm-st]").forEach((b) => {
-        b.className = b.getAttribute("data-wm-st") === style ? "g-btn accent" : "g-btn";
-      });
-      $("wmRatioPills").querySelectorAll("[data-wm-ratio]").forEach((b) => {
-        b.classList.toggle("active", b.getAttribute("data-wm-ratio") === G.wmRatio);
-      });
-      $("wmShowExifChk").checked = G.wmShowExif;
+      syncWmControlUI();
 
       const imgKey = `${p.rel}|${p.mtime || 0}|${p.size || 0}`;
       const needLoad = !(wmCachedImg && wmCachedKey === imgKey && wmCachedImg.complete && wmCachedImg.naturalWidth);
@@ -7495,13 +8183,11 @@
           wmCachedBlur = null;
         }
         const captionTxt = $("wmCaptionInput").value.trim();
-        const sigTxt = $("wmSigInput").value.trim();
-        G.wmSignature = sigTxt;
-        localStorage.setItem("gal_wm_sig", sigTxt);
+        const opts = currentWmRenderOpts();
+        G.wmSignature = opts.signature;
+        localStorage.setItem("gal_wm_sig", G.wmSignature);
         const resObj = composeWatermarkCanvas(img, p, style, captionTxt, {
-          ratio: G.wmRatio,
-          showExif: G.wmShowExif,
-          signature: sigTxt,
+          ...opts,
           blurCanvas: wmCachedBlur,
           palette: wmCachedPal,
         });
@@ -7510,7 +8196,7 @@
         const canvas = resObj.canvas;
 
         const dataUrl = canvas.toDataURL("image/jpeg", 0.93);
-        const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.93));
+        const blob = await canvasToJpegBlobSafe(canvas, 0.93, 5000);
         G.wmBlob = blob;
         G.wmName = `${(p.title || "photo").replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_${style}_frame.jpg`;
         $("wmPreviewImg").src = dataUrl;
@@ -7520,14 +8206,108 @@
         const canShare = Boolean(navigator.share && blob);
         $("wmNativeShareBtn").classList.toggle("hidden", !canShare);
         $("wmDownloadBtn").classList.toggle("hidden", IS_IOS_PWA && canShare);
+        scheduleHdWmPrewarm(p, style, captionTxt, opts, imgKey);
       } catch (err) {
         $("wmLoading").textContent = `渲染失败：${err.message}`;
       }
     }
 
+    let wmHdPrewarmTimer = null;
+    let wmHdPrewarmSeq = 0;
+    let wmPrevObjUrl = "";
+
+    function currentWmExpKey(imgKey, style, captionTxt, opts) {
+      return JSON.stringify([imgKey, style, captionTxt, opts]);
+    }
+
+    function scheduleHdWmPrewarm(p, style, captionTxt, opts, imgKey) {
+      clearTimeout(wmHdPrewarmTimer);
+      const seq = ++wmHdPrewarmSeq;
+      if (!G.wmHdExport) {
+        $("wmFootHint").textContent = "👆 划动上方可选 11 套模板；长按预览图或点下方即可保存";
+        return;
+      }
+      const expKey = currentWmExpKey(imgKey, style, captionTxt, opts);
+      if (wmHdExportCache.key === expKey && wmHdExportCache.blob) {
+        G.wmBlob = wmHdExportCache.blob;
+        $("wmFootHint").textContent = `✅ 超清图已就绪（${fmtSize(wmHdExportCache.blob.size)}）· 点下方或长按图片直接存相册`;
+        return;
+      }
+      $("wmFootHint").textContent = "✨ 后台静默准备超清图中（现在点保存也可立即导出）...";
+      wmHdPrewarmTimer = setTimeout(async () => {
+        if (seq !== wmHdPrewarmSeq || !$("wmMask").classList.contains("show")) return;
+        try {
+          let srcImg = wmHdCachedKey === imgKey ? wmHdCachedImg : null;
+          if (!srcImg) {
+            srcImg = await loadWmSourceImage(p, IS_IOS_TOUCH ? 2400 : 3200);
+            if (seq !== wmHdPrewarmSeq) return;
+            wmHdCachedKey = imgKey;
+            wmHdCachedImg = srcImg;
+          }
+          const { canvas } = composeWatermarkCanvas(srcImg, p, style, captionTxt, {
+            ...opts,
+            blurCanvas: wmCachedBlur,
+            palette: wmCachedPal,
+          });
+          const hdBlob = await canvasToJpegBlobSafe(canvas, 0.95, 6000);
+          if (seq !== wmHdPrewarmSeq || !hdBlob) return;
+          wmHdExportCache = { key: expKey, blob: hdBlob, name: G.wmName };
+          G.wmBlob = hdBlob;
+          if (wmPrevObjUrl) { URL.revokeObjectURL(wmPrevObjUrl); wmPrevObjUrl = ""; }
+          wmPrevObjUrl = URL.createObjectURL(hdBlob);
+          $("wmPreviewImg").src = wmPrevObjUrl;
+          $("wmFootHint").textContent = `✅ 超清图已就绪（${fmtSize(hdBlob.size)}）· 点下方或长按图片直接存相册`;
+        } catch (_) {
+          if (seq === wmHdPrewarmSeq) {
+            $("wmFootHint").textContent = "👆 划动上方可选 11 套模板；长按预览图或点下方即可保存";
+          }
+        }
+      }, 220);
+    }
+
+    async function getExportWatermarkBlob(btnEl) {
+      const p = G.filtered[G.viewerIdx];
+      if (!p || !G.wmBlob) return { blob: G.wmBlob, name: G.wmName };
+      const captionTxt = $("wmCaptionInput").value.trim();
+      const opts = currentWmRenderOpts();
+      const imgKey = `${p.rel}|${p.mtime || 0}|${p.size || 0}`;
+      const expKey = currentWmExpKey(imgKey, G.wmStyle, captionTxt, opts);
+      if (wmHdExportCache.key === expKey && wmHdExportCache.blob) {
+        return { blob: wmHdExportCache.blob, name: wmHdExportCache.name };
+      }
+      // On iOS, never delay navigator.share() past transient user activation; share ready blob instantly
+      if (!G.wmHdExport || IS_IOS_TOUCH) {
+        return { blob: G.wmBlob, name: G.wmName };
+      }
+      const oldTxt = btnEl ? btnEl.textContent : "";
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳ 渲染超清中..."; }
+      try {
+        let srcImg = wmHdCachedKey === imgKey ? wmHdCachedImg : null;
+        if (!srcImg) {
+          srcImg = await loadWmSourceImage(p, 3200);
+          wmHdCachedKey = imgKey;
+          wmHdCachedImg = srcImg;
+        }
+        const { canvas } = composeWatermarkCanvas(srcImg, p, G.wmStyle, captionTxt, {
+          ...opts,
+          blurCanvas: wmCachedBlur,
+          palette: wmCachedPal,
+        });
+        const hdBlob = await canvasToJpegBlobSafe(canvas, 0.96, 6000);
+        if (hdBlob) {
+          wmHdExportCache = { key: expKey, blob: hdBlob, name: G.wmName };
+          G.wmBlob = hdBlob;
+          return { blob: hdBlob, name: G.wmName };
+        }
+      } catch (_) {
+        // Fallback smoothly to 1800px preview blob
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldTxt; }
+      }
+      return { blob: G.wmBlob, name: G.wmName };
+    }
+
     // ---- Safe PWA-Friendly Raw Photo Save (Never Navigates Into iOS Dead-End Sheet) ----
-    const IS_IOS_TOUCH = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const IS_IOS_PWA = Boolean(window.navigator.standalone === true || (IS_IOS_TOUCH && window.matchMedia && window.matchMedia("(display-mode: standalone)").matches));
     let curRawBlob = null;
     let curRawName = "photo.jpg";
     let curRawObjUrl = "";
@@ -7632,12 +8412,14 @@
     };
 
     let wmCapTimer = null;
-    $("wmCaptionInput").addEventListener("input", () => {
+    const scheduleWmRerender = () => {
       clearTimeout(wmCapTimer);
       wmCapTimer = setTimeout(() => {
         if ($("wmMask").classList.contains("show")) renderWatermarkFrame(G.wmStyle);
-      }, 280);
-    });
+      }, 240);
+    };
+    $("wmCaptionInput").addEventListener("input", scheduleWmRerender);
+    $("wmLocInput").addEventListener("input", scheduleWmRerender);
     let wmSigTimer = null;
     $("wmSigInput").addEventListener("input", () => {
       G.wmSignature = $("wmSigInput").value.trim();
@@ -7645,7 +8427,7 @@
       clearTimeout(wmSigTimer);
       wmSigTimer = setTimeout(() => {
         if ($("wmMask").classList.contains("show")) renderWatermarkFrame(G.wmStyle);
-      }, 260);
+      }, 240);
     });
     $("wmSigResetBtn").onclick = () => {
       $("wmSigInput").value = DEFAULT_WM_SIGNATURE;
@@ -7657,16 +8439,18 @@
       const p = G.filtered[G.viewerIdx];
       if (!p) return;
       const cap = $("wmCaptionInput").value.trim();
+      const loc = $("wmLocInput").value.trim();
       const btn = $("wmSaveCapBtn");
       btn.disabled = true;
       try {
-        await patchGalleryMeta({ path: p.rel, caption: cap });
+        await patchGalleryMeta({ path: p.rel, caption: cap, location: loc });
         p.caption = cap;
+        p.location = loc;
         const orig = G.photos.find((x) => x.rel === p.rel);
-        if (orig) orig.caption = cap;
+        if (orig) { orig.caption = cap; orig.location = loc; }
         syncViewerMetaUI(p);
         renderMasonry();
-        showToast(cap ? "💾 已保存到作品日记" : "已清空作品日记", 1800);
+        showToast(cap || loc ? "💾 已保存到作品日记与地点" : "已清空日记与地点", 1800);
       } catch (err) {
         showToast(`❌ ${err.message}`);
       } finally {
@@ -7674,16 +8458,28 @@
       }
     };
 
+    bindHorizStripScroll($("wmStyleStrip"));
+    bindHorizStripScroll($("batchWmStyleStrip"));
+    $("wmTweakToggleBtn").onclick = () => {
+      const hidden = $("wmTweakPanel").classList.toggle("hidden");
+      $("wmTweakToggleBtn").textContent = hidden ? "🎛️ 微调 ▾" : "🎛️ 微调 ▴";
+    };
     $("wmShareBtn").onclick = () => {
       if (G.slideOn) stopSlideshow();
       const p = G.filtered[G.viewerIdx];
       $("wmCaptionInput").value = p ? (p.caption || "") : "";
+      $("wmLocInput").value = p ? (p.location || "") : "";
       $("wmSigInput").value = G.wmSignature;
       $("wmMask").classList.add("show");
       renderWatermarkFrame(G.wmStyle);
     };
-    $("closeWmBtn").onclick = () => $("wmMask").classList.remove("show");
-    $("wmMask").onclick = (e) => { if (e.target === $("wmMask")) $("wmMask").classList.remove("show"); };
+    const closeWmModal = () => {
+      clearTimeout(wmHdPrewarmTimer);
+      wmHdPrewarmSeq += 1;
+      $("wmMask").classList.remove("show");
+    };
+    $("closeWmBtn").onclick = closeWmModal;
+    $("wmMask").onclick = (e) => { if (e.target === $("wmMask")) closeWmModal(); };
     $("wmStyleStrip").querySelectorAll("[data-wm-st]").forEach((btn) => {
       btn.onclick = () => renderWatermarkFrame(btn.getAttribute("data-wm-st"));
     });
@@ -7694,23 +8490,164 @@
         renderWatermarkFrame(G.wmStyle);
       };
     });
+    $("wmTonePills").querySelectorAll("[data-wm-tone]").forEach((btn) => {
+      btn.onclick = () => {
+        G.wmTone = btn.getAttribute("data-wm-tone") || "auto";
+        localStorage.setItem("gal_wm_tone", G.wmTone);
+        renderWatermarkFrame(G.wmStyle);
+      };
+    });
+    $("wmPadPills").querySelectorAll("[data-wm-pad]").forEach((btn) => {
+      btn.onclick = () => {
+        G.wmPad = btn.getAttribute("data-wm-pad") || "normal";
+        localStorage.setItem("gal_wm_pad", G.wmPad);
+        renderWatermarkFrame(G.wmStyle);
+      };
+    });
     $("wmShowExifChk").addEventListener("change", () => {
       G.wmShowExif = $("wmShowExifChk").checked;
       localStorage.setItem("gal_wm_exif", G.wmShowExif ? "1" : "0");
       renderWatermarkFrame(G.wmStyle);
     });
+    $("wmShowLensChk").addEventListener("change", () => {
+      G.wmShowLens = $("wmShowLensChk").checked;
+      localStorage.setItem("gal_wm_lens", G.wmShowLens ? "1" : "0");
+      renderWatermarkFrame(G.wmStyle);
+    });
+    $("wmShowDateChk").addEventListener("change", () => {
+      G.wmShowDate = $("wmShowDateChk").checked;
+      localStorage.setItem("gal_wm_date", G.wmShowDate ? "1" : "0");
+      renderWatermarkFrame(G.wmStyle);
+    });
+    $("wmShowLocChk").addEventListener("change", () => {
+      G.wmShowLoc = $("wmShowLocChk").checked;
+      localStorage.setItem("gal_wm_loc", G.wmShowLoc ? "1" : "0");
+      renderWatermarkFrame(G.wmStyle);
+    });
+    $("wmHdExportChk").addEventListener("change", () => {
+      G.wmHdExport = $("wmHdExportChk").checked;
+      localStorage.setItem("gal_wm_hd", G.wmHdExport ? "1" : "0");
+      syncWmControlUI();
+    });
 
-    // ---- Batch Watermark Export (Up to 12 Photos) ----
+    // Pure Client-Side Uncompressed PKZIP (STORE, UTF-8, IEEE CRC32) for One-Click Batch Watermark ZIP
+    const _CRC32_TBL = (() => {
+      const t = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        t[i] = c >>> 0;
+      }
+      return t;
+    })();
+    function _crc32Bytes(u8) {
+      let c = 0xffffffff;
+      for (let i = 0; i < u8.length; i++) c = _CRC32_TBL[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    }
+    async function buildStoreZipBlob(items) {
+      const enc = new TextEncoder();
+      const locals = [];
+      const centrals = [];
+      let offset = 0;
+      const now = new Date();
+      const dosTime = ((now.getHours() & 31) << 11) | ((now.getMinutes() & 63) << 5) | ((now.getSeconds() >> 1) & 31);
+      const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 127) << 9) | (((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+      const usedNames = new Set();
+
+      for (const it of items) {
+        let name = String(it.name || "photo.jpg");
+        if (usedNames.has(name)) {
+          const dot = name.lastIndexOf(".");
+          const stem = dot > 0 ? name.slice(0, dot) : name;
+          const ext = dot > 0 ? name.slice(dot) : "";
+          let c = 1;
+          while (usedNames.has(`${stem}_${c}${ext}`)) c++;
+          name = `${stem}_${c}${ext}`;
+        }
+        usedNames.add(name);
+        const nameBytes = enc.encode(name);
+        const dataBytes = new Uint8Array(await it.blob.arrayBuffer());
+        const crc = _crc32Bytes(dataBytes);
+        const sz = dataBytes.length;
+
+        const lh = new ArrayBuffer(30 + nameBytes.length);
+        const lv = new DataView(lh);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+        lv.setUint16(8, 0, true);      // STORE (no re-compression)
+        lv.setUint16(10, dosTime, true);
+        lv.setUint16(12, dosDate, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, sz, true);
+        lv.setUint32(22, sz, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lv.setUint16(28, 0, true);
+        new Uint8Array(lh, 30).set(nameBytes);
+        locals.push(new Uint8Array(lh), dataBytes);
+
+        const ch = new ArrayBuffer(46 + nameBytes.length);
+        const cv = new DataView(ch);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint16(12, dosTime, true);
+        cv.setUint16(14, dosDate, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, sz, true);
+        cv.setUint32(24, sz, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, offset, true);
+        new Uint8Array(ch, 46).set(nameBytes);
+        centrals.push(new Uint8Array(ch));
+        offset += lh.byteLength + sz;
+      }
+
+      const cdSize = centrals.reduce((s, u) => s + u.byteLength, 0);
+      const eocd = new ArrayBuffer(22);
+      const ev = new DataView(eocd);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, items.length, true);
+      ev.setUint16(10, items.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, offset, true);
+      ev.setUint16(20, 0, true);
+      return new Blob([...locals, ...centrals, new Uint8Array(eocd)], { type: "application/zip" });
+    }
+
+    // ---- Batch Watermark Export (Up to 12 Photos + Tone/EXIF/Signature + One-Click ZIP) ----
     let batchWmStyle = G.wmStyle || "blur";
     let batchWmRatio = G.wmRatio || "auto";
+    let batchWmTone = G.wmTone || "auto";
     let batchWmResults = [];
 
     function syncBatchWmControls() {
-      $("batchWmStyleStrip").querySelectorAll("[data-bwm-st]").forEach((b) => {
+      const strip = $("batchWmStyleStrip");
+      strip.querySelectorAll("[data-bwm-st]").forEach((b) => {
         b.className = b.getAttribute("data-bwm-st") === batchWmStyle ? "g-btn accent" : "g-btn";
+      });
+      requestAnimationFrame(() => {
+        const act = strip.querySelector(".g-btn.accent");
+        if (act && strip.scrollWidth > strip.clientWidth + 4) {
+          try { act.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" }); } catch (_) {}
+        }
+        syncStripScrollFade(strip);
       });
       $("batchWmRatioPills").querySelectorAll("[data-bwm-ratio]").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-bwm-ratio") === batchWmRatio);
+      });
+      $("batchWmTonePills").querySelectorAll("[data-bwm-tone]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-bwm-tone") === batchWmTone);
       });
     }
 
@@ -7720,6 +8657,18 @@
     $("batchWmRatioPills").querySelectorAll("[data-bwm-ratio]").forEach((b) => {
       b.onclick = () => { batchWmRatio = b.getAttribute("data-bwm-ratio"); syncBatchWmControls(); };
     });
+    $("batchWmTonePills").querySelectorAll("[data-bwm-tone]").forEach((b) => {
+      b.onclick = () => { batchWmTone = b.getAttribute("data-bwm-tone"); syncBatchWmControls(); };
+    });
+
+    function clearBatchWmResults() {
+      batchWmResults.forEach((x) => {
+        if (x && x.url) {
+          try { URL.revokeObjectURL(x.url); } catch (_) {}
+        }
+      });
+      batchWmResults = [];
+    }
 
     $("batchWmBtn").onclick = () => {
       const rels = Array.from(G.selectedRels);
@@ -7729,7 +8678,11 @@
       }
       batchWmStyle = G.wmStyle || "blur";
       batchWmRatio = G.wmRatio || "auto";
-      batchWmResults = [];
+      batchWmTone = G.wmTone || "auto";
+      clearBatchWmResults();
+      $("batchWmExifChk").checked = G.wmShowExif;
+      $("batchWmHdChk").checked = G.wmHdExport;
+      $("batchWmSigInput").value = G.wmSignature;
       syncBatchWmControls();
       $("batchWmTitle").textContent = `🎨 批量套水印（已选 ${Math.min(rels.length, 12)} 张）`;
       $("batchWmCaptionInput").value = "";
@@ -7739,17 +8692,25 @@
       $("batchWmActions").classList.add("hidden");
       $("batchWmMask").classList.add("show");
     };
-    $("closeBatchWmBtn").onclick = () => $("batchWmMask").classList.remove("show");
-    $("batchWmMask").onclick = (e) => { if (e.target === $("batchWmMask")) $("batchWmMask").classList.remove("show"); };
+    const closeBatchWmModal = () => {
+      $("batchWmMask").classList.remove("show");
+      $("batchWmGrid").innerHTML = "";
+      clearBatchWmResults();
+    };
+    $("closeBatchWmBtn").onclick = closeBatchWmModal;
+    $("batchWmMask").onclick = (e) => { if (e.target === $("batchWmMask")) closeBatchWmModal(); };
 
     $("runBatchWmBtn").onclick = async () => {
       const rels = Array.from(G.selectedRels).slice(0, 12);
       const targets = rels.map((rel) => G.photos.find((x) => x.rel === rel)).filter(Boolean);
       if (!targets.length) return;
       const customCap = $("batchWmCaptionInput").value.trim();
+      const batchSig = $("batchWmSigInput").value.trim();
+      const batchShowExif = $("batchWmExifChk").checked;
+      const batchHd = $("batchWmHdChk").checked;
       const btn = $("runBatchWmBtn");
       btn.disabled = true;
-      batchWmResults = [];
+      clearBatchWmResults();
       $("batchWmProgBox").classList.remove("hidden");
       $("batchWmGrid").classList.remove("hidden");
       $("batchWmGrid").innerHTML = "";
@@ -7757,16 +8718,28 @@
 
       for (let i = 0; i < targets.length; i++) {
         const p = targets[i];
-        $("batchWmProgText").textContent = `正在渲染 ${i + 1} / ${targets.length}：${p.name}...`;
+        $("batchWmProgText").textContent = `正在${batchHd ? "超清" : ""}渲染 ${i + 1} / ${targets.length}：${p.name}...`;
         $("batchWmProgFill").style.width = `${Math.round(((i + 0.2) / targets.length) * 100)}%`;
         try {
-          const im = new Image();
-          im.crossOrigin = "anonymous";
-          im.src = `/api/gallery/thumb?path=${encodeURIComponent(p.rel)}&w=1600&v=${p.mtime || 0}_${p.size || 0}`;
-          await new Promise((res, rej) => { im.onload = res; im.onerror = rej; });
+          let im;
+          if (batchHd) {
+            im = await loadWmSourceImage(p, IS_IOS_TOUCH ? 2200 : 3200);
+          } else {
+            im = await loadImgWithTimeout(`/api/gallery/thumb?path=${encodeURIComponent(p.rel)}&w=1800&v=${p.mtime || 0}_${p.size || 0}`, 10000);
+          }
           const cap = customCap || p.caption || "";
-          const { canvas } = composeWatermarkCanvas(im, p, batchWmStyle, cap, { ratio: batchWmRatio, showExif: true, signature: G.wmSignature });
-          const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.91));
+          const { canvas } = composeWatermarkCanvas(im, p, batchWmStyle, cap, {
+            ratio: batchWmRatio,
+            tone: batchWmTone,
+            pad: G.wmPad,
+            showExif: batchShowExif,
+            showLens: G.wmShowLens,
+            showDate: G.wmShowDate,
+            showLoc: G.wmShowLoc,
+            signature: batchSig,
+          });
+          const blob = await canvasToJpegBlobSafe(canvas, batchHd ? 0.95 : 0.92, 6000);
+          if (!blob) throw new Error("编码超时");
           const url = URL.createObjectURL(blob);
           const fname = `${(p.title || "photo").replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_${batchWmStyle}.jpg`;
           const rIdx = batchWmResults.length;
@@ -7789,7 +8762,8 @@
         $("batchWmProgFill").style.width = `${Math.round(((i + 1) / targets.length) * 100)}%`;
       }
       btn.disabled = false;
-      $("batchWmProgText").textContent = `✅ 已完成 ${batchWmResults.length} 张水印图生成！`;
+      const totBytes = batchWmResults.reduce((s, x) => s + (x.blob ? x.blob.size : 0), 0);
+      $("batchWmProgText").textContent = `✅ 已完成 ${batchWmResults.length} 张${batchHd ? "超清" : ""}水印图（共 ${fmtSize(totBytes)}）！`;
       if (batchWmResults.length) {
         $("batchWmActions").classList.remove("hidden");
         const canMultiShare = Boolean(navigator.share && navigator.canShare);
@@ -7798,17 +8772,40 @@
       }
     };
 
+    $("batchWmZipBtn").onclick = async () => {
+      if (!batchWmResults.length) return;
+      const btn = $("batchWmZipBtn");
+      btn.disabled = true;
+      btn.textContent = "打包中...";
+      try {
+        const zipBlob = await buildStoreZipBlob(batchWmResults);
+        const zipName = `暗房水印_${batchWmResults.length}张_${batchWmStyle}.zip`;
+        if (IS_IOS_TOUCH) {
+          const shared = await shareFileNative(zipBlob, zipName);
+          if (!shared) triggerBlobSave(zipBlob, zipName);
+        } else {
+          triggerBlobSave(zipBlob, zipName);
+        }
+        showToast(`📦 已打包 ${batchWmResults.length} 张水印图（${fmtSize(zipBlob.size)}）`, 2600);
+      } catch (err) {
+        showToast(`❌ 打包失败：${err.message}`, 2800);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "📦 一键打包下载 ZIP";
+      }
+    };
+
     $("batchWmShareAllBtn").onclick = async () => {
       if (!batchWmResults.length || !navigator.share) return;
       try {
         const files = batchWmResults.map((x) => new File([x.blob], x.name, { type: "image/jpeg" }));
         if (navigator.canShare && !navigator.canShare({ files })) {
-          showToast("当前浏览器不支持一次多图分享，可点每张图右下角「存」或长按保存", 3000);
+          showToast("当前浏览器不支持一次多图分享，可点「打包下载 ZIP」或长按单张保存", 3000);
           return;
         }
         await navigator.share({ files, title: `暗房画廊批量水印 (${files.length} 张)` });
       } catch (e) {
-        if (e && e.name !== "AbortError") showToast("👆 可长按单张图片或点右下角「存」保存", 2500);
+        if (e && e.name !== "AbortError") showToast("👆 可长按单张图片或点「打包下载 ZIP」", 2500);
       }
     };
     $("batchWmDownloadAllBtn").onclick = () => {
@@ -7819,7 +8816,13 @@
     };
     $("wmNativeShareBtn").onclick = async () => {
       if (!G.wmBlob) return;
-      const ok = await shareFileNative(G.wmBlob, G.wmName);
+      if (IS_IOS_TOUCH) {
+        const ok = await shareFileNative(G.wmBlob, G.wmName);
+        if (!ok) showToast("👆 请直接长按上方水印图 → 存储到“照片”", 2600);
+        return;
+      }
+      const { blob, name } = await getExportWatermarkBlob($("wmNativeShareBtn"));
+      const ok = await shareFileNative(blob, name);
       if (!ok) showToast("👆 请直接长按上方水印图 → 存储到“照片”", 2600);
     };
     $("wmDownloadBtn").onclick = async () => {
@@ -7829,8 +8832,9 @@
         if (!ok) showToast("👆 请直接长按上方预览图 → 存储到“照片”", 2600);
         return;
       }
-      triggerBlobSave(G.wmBlob, G.wmName);
-      showToast("✅ 水印图已保存", 1800);
+      const { blob, name } = await getExportWatermarkBlob($("wmDownloadBtn"));
+      triggerBlobSave(blob, name);
+      showToast(G.wmHdExport ? `✅ 已保存超清水印图（${fmtSize(blob.size)}）` : "✅ 水印图已保存", 2200);
     };
 
     // Upload Modal
@@ -9248,7 +10252,6 @@
     const closeRenameAlbum = () => $("renameAlbumMask").classList.remove("show");
     $("toolsRenameAlbBtn").onclick = openRenameAlbumModal;
     $("closeRenameAlbBtn").onclick = closeRenameAlbum;
-    $("cancelRenameAlbBtn").onclick = closeRenameAlbum;
     $("renameAlbumMask").onclick = (e) => { if (e.target === $("renameAlbumMask")) closeRenameAlbum(); };
     $("renameAlbSelect").addEventListener("change", () => {
       $("renameAlbInput").value = $("renameAlbSelect").value || "";
@@ -9348,7 +10351,6 @@
       }
     });
     $("closePcSyncBtn").onclick = closePcSync;
-    $("cancelPcSyncBtn").onclick = closePcSync;
     $("pcSyncMask").onclick = (e) => { if (e.target === $("pcSyncMask")) closePcSync(); };
     $("pcSyncAbortBtn").onclick = () => {
       pcSyncAbort = true;
@@ -9969,9 +10971,9 @@
           ctx.fillText(info.right, totalW - fxPad, fy + Math.round(footerH * 0.52), maxRightW);
         }
 
+        const blob = await canvasToJpegBlobSafe(canvas, 0.93, 6000);
+        if (token !== cmpExpRenderToken || !blob) return;
         const dataUrl = canvas.toDataURL("image/jpeg", 0.93);
-        const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.93));
-        if (token !== cmpExpRenderToken) return;
         cmpExpBlob = blob;
         const baseTitle = ((cmpCurPhoto && cmpCurPhoto.title) || "photo").replace(/[^\w\u4e00-\u9fa5-]+/g, "_");
         cmpExpFilename = `${baseTitle}_compare_${mode}.jpg`;
@@ -10533,10 +11535,11 @@
           }
         }
 
-        const blob = await new Promise((res) => cv.toBlob(res, "image/jpeg", 0.93));
+        const blob = await canvasToJpegBlobSafe(cv, 0.93, 6000);
         if (seq !== collageRenderSeq || !blob) return;
         collageBlob = blob;
-        collageFilename = `_${collageTpl}_${collagePhotos.length}p.jpg`;
+        const sigStem = (sig.replace(/^By\s+/i, "").replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "Darkroom");
+        collageFilename = `${sigStem}_${collageTpl}_${collagePhotos.length}p.jpg`;
         if (collageObjUrl) URL.revokeObjectURL(collageObjUrl);
         collageObjUrl = URL.createObjectURL(blob);
         prevImg.src = collageObjUrl;

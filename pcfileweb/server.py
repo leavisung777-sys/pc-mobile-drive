@@ -2415,6 +2415,57 @@ async def api_gallery_auto_match_exif(
     return res
 
 
+@app.post("/api/gallery/zip")
+async def api_gallery_zip_prepare(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    return await _cloud_json("POST", "/api/gallery/zip", json_body=body if isinstance(body, dict) else {}, timeout=120.0)
+
+
+@app.get("/api/gallery/zip/{tok}")
+async def api_gallery_zip_download(
+    tok: str,
+    pcfileweb_session: str | None = Cookie(default=None),
+):
+    _require_auth(pcfileweb_session)
+    clean_tok = re.sub(r"[^A-Za-z0-9_-]", "", tok or "")
+    if not clean_tok:
+        raise HTTPException(status_code=400, detail="无效的打包下载令牌")
+    base, cloud_tok = _cloud_fs_info()
+    headers = {"X-Cloud-Token": cloud_tok} if cloud_tok else {}
+    sess = await _get_http_session()
+    try:
+        resp = await sess.get(
+            f"{base}/api/gallery/zip/{clean_tok}",
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=300),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"连接云端画廊失败：{e}")
+    if resp.status >= 400:
+        resp.release()
+        raise HTTPException(status_code=resp.status, detail="打包下载链接已过期或不存在，请重新打包")
+    out_hdrs = {
+        "Content-Disposition": resp.headers.get("Content-Disposition") or _content_disposition("gallery_photos.zip", as_attachment=True),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if resp.headers.get("Content-Length"):
+        out_hdrs["Content-Length"] = resp.headers["Content-Length"]
+
+    async def _stream():
+        try:
+            async for chunk in resp.content.iter_chunked(256 * 1024):
+                yield chunk
+        finally:
+            resp.release()
+
+    return StreamingResponse(_stream(), status_code=resp.status, media_type="application/zip", headers=out_hdrs)
+
+
 def _normalize_gallery_exif_dict(raw_meta: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     cam = _clean_exif_str(raw_meta.get("camera") or raw_meta.get("model"))
