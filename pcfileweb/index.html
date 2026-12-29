@@ -1557,6 +1557,83 @@
       outline: none;
     }
     .clip-textarea:focus { border-color: var(--accent); }
+    .clip-img-box {
+      background: var(--bg);
+      border-radius: 10px;
+      padding: 8px;
+      margin-bottom: 8px;
+      border: 0.5px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .clip-img-thumb {
+      max-width: 100%;
+      max-height: 165px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 7px;
+      display: block;
+      margin: 0 auto;
+      cursor: pointer;
+      background: rgba(0, 0, 0, 0.18);
+    }
+    .clip-img-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--sub);
+    }
+    .trash-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 54dvh;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+    }
+    .trash-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 0.5px solid var(--border);
+    }
+    .trash-row-main {
+      flex: 1;
+      min-width: 0;
+    }
+    .trash-row-name {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .trash-row-sub {
+      font-size: 11.2px;
+      color: var(--sub);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .trash-gal-tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      background: rgba(192, 132, 252, 0.16);
+      color: #c084fc;
+      margin-left: 5px;
+      font-weight: 600;
+    }
     .type-filter-strip {
       display: flex;
       gap: 6px;
@@ -2155,19 +2232,35 @@
     }
     .zip-entry-sub { font-size: 11px; color: var(--sub); margin-top: 2px; }
     .zip-entry-btns { display: flex; gap: 5px; flex-shrink: 0; }
-    .timeline-head {
+    .drop-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 260;
+      background: rgba(10, 12, 18, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      font-size: 12.5px;
-      font-weight: 700;
-      color: var(--sub);
-      margin: 12px 2px 6px;
-      padding: 4px 8px;
-      border-radius: 8px;
-      background: var(--soft);
+      justify-content: center;
+      padding: 24px;
+      pointer-events: none;
     }
-    .timeline-head:first-child { margin-top: 2px; }
+    .drop-overlay-box {
+      width: min(440px, 92vw);
+      padding: 34px 24px;
+      border-radius: 20px;
+      border: 2px dashed var(--accent);
+      background: var(--card);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+    }
+    .drop-overlay-ico { font-size: 42px; line-height: 1; }
+    .drop-overlay-title { font-size: 17px; font-weight: 800; color: var(--text); }
+    .drop-overlay-sub { font-size: 12.5px; color: var(--sub); line-height: 1.5; word-break: break-all; }
     .raw-tag-pill {
       display: inline-block;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -2527,56 +2620,79 @@
         <button class="scope-pill" data-scope="all" type="button">全部硬盘</button>
       </div>
 
-      <!-- 设备状态仪表盘卡片（CPU/内存/电量微型进度条 + 运行时长/网速 + 橙红告警） -->
+      <!-- 设备状态仪表盘卡片（支持一键折叠成单行摘要 + 离线自动隐藏电脑远控按钮） -->
       <div id="pcStatusCard" class="dash-card">
         <div class="dash-head">
-          <div class="dash-meta">
+          <div id="pcStatusHeadClick" class="dash-meta" style="cursor:pointer;" title="点击折叠/展开主机状态">
             <span id="pcHostTitle">🖥️ 主机状态</span>
             <span id="pcUptimeText">运行时长 --</span>
             <span id="pcNetText">↓0 ↑0 KB/s</span>
+            <span id="pcMiniSummary" class="hidden" style="color:var(--text);font-weight:600;">--</span>
           </div>
-          <button id="refreshStatusBtn" class="pill" type="button" style="padding:2px 9px;font-size:11px;">↻ 刷新</button>
-        </div>
-        <div class="dash-metrics">
-          <div id="metricCpu" class="metric-tile">
-            <div class="metric-top"><span class="metric-label">CPU</span><span id="cpuVal" class="metric-val">--%</span></div>
-            <div class="mini-bar"><div id="cpuBar" class="mini-bar-fill" style="width:0%"></div></div>
-            <div id="cpuSub" class="metric-sub">采样中</div>
-          </div>
-          <div id="metricMem" class="metric-tile">
-            <div class="metric-top"><span class="metric-label">内存</span><span id="memVal" class="metric-val">--%</span></div>
-            <div class="mini-bar"><div id="memBar" class="mini-bar-fill" style="width:0%"></div></div>
-            <div id="memSub" class="metric-sub">计算中</div>
-          </div>
-          <div id="metricBatt" class="metric-tile">
-            <div class="metric-top"><span class="metric-label">电源</span><span id="battVal" class="metric-val">--</span></div>
-            <div class="mini-bar"><div id="battBar" class="mini-bar-fill green" style="width:100%"></div></div>
-            <div id="battSub" class="metric-sub">检测中</div>
+          <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+            <button id="refreshStatusBtn" class="pill" type="button" style="padding:2px 9px;font-size:11px;">↻ 刷新</button>
+            <button id="pcStatusFoldBtn" class="pill" type="button" style="padding:2px 8px;font-size:11px;" title="折叠/展开主机状态">▴</button>
           </div>
         </div>
-        <div class="pc-remote-row">
-          <button id="pcShotBtn" class="pc-remote-btn" type="button">📸 看桌面</button>
-          <button id="pcLockBtn" class="pc-remote-btn" type="button">🔒 锁屏</button>
-          <button id="pcShutdownBtn" class="pc-remote-btn" type="button">⏱️ 定时关机</button>
+        <div id="pcStatusBody">
+          <div class="dash-metrics">
+            <div id="metricCpu" class="metric-tile">
+              <div class="metric-top"><span class="metric-label">CPU</span><span id="cpuVal" class="metric-val">--%</span></div>
+              <div class="mini-bar"><div id="cpuBar" class="mini-bar-fill" style="width:0%"></div></div>
+              <div id="cpuSub" class="metric-sub">采样中</div>
+            </div>
+            <div id="metricMem" class="metric-tile">
+              <div class="metric-top"><span class="metric-label">内存</span><span id="memVal" class="metric-val">--%</span></div>
+              <div class="mini-bar"><div id="memBar" class="mini-bar-fill" style="width:0%"></div></div>
+              <div id="memSub" class="metric-sub">计算中</div>
+            </div>
+            <div id="metricBatt" class="metric-tile">
+              <div class="metric-top"><span class="metric-label">电源</span><span id="battVal" class="metric-val">--</span></div>
+              <div class="mini-bar"><div id="battBar" class="mini-bar-fill green" style="width:100%"></div></div>
+              <div id="battSub" class="metric-sub">检测中</div>
+            </div>
+          </div>
+          <div id="pcRemoteRow" class="pc-remote-row">
+            <button id="pcShotBtn" class="pc-remote-btn" type="button">📸 看桌面</button>
+            <button id="pcLockBtn" class="pc-remote-btn" type="button">🔒 锁屏</button>
+            <button id="pcShutdownBtn" class="pc-remote-btn" type="button">⏱️ 定时关机</button>
+          </div>
         </div>
       </div>
 
-      <!-- 跨端共享剪贴板（手机 ↔ 电脑秒传文字/链接） -->
+      <!-- 跨端共享剪贴板（支持一键折叠记忆 + 手机 ↔ 电脑秒传文字/截图/图片） -->
       <div id="clipboardCard" class="clip-card">
         <div class="clip-head">
-          <span style="font-size:13px;font-weight:700;">📋 跨端剪贴板 <span id="clipSourceTag" style="font-weight:400;font-size:11px;color:var(--sub);">手机 ↔ 电脑</span></span>
-          <button id="clipRefreshBtn" class="pill" type="button" style="padding:2px 9px;font-size:11px;">↻ 刷新</button>
+          <span id="clipHeadClick" style="font-size:13px;font-weight:700;cursor:pointer;" title="点击折叠/展开剪贴板">📋 跨端剪贴板 <span id="clipSourceTag" style="font-weight:400;font-size:11px;color:var(--sub);">手机 ↔ 电脑</span></span>
+          <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+            <button id="clipRefreshBtn" class="pill" type="button" style="padding:2px 9px;font-size:11px;">↻ 刷新</button>
+            <button id="clipFoldBtn" class="pill" type="button" style="padding:2px 8px;font-size:11px;" title="折叠/展开剪贴板">▴</button>
+          </div>
         </div>
-        <div id="clipPreview" class="clip-preview" title="点击复制电脑剪贴板">点击「复制电脑剪贴板」即可同步文字或链接</div>
-        <div class="clip-actions">
-          <button id="clipCopyPcBtn" class="pill" type="button" style="flex:1;padding:7px 10px;font-size:12px;">📥 复制电脑剪贴板</button>
-          <button id="clipToggleSendBtn" class="pill" type="button" style="flex:1;padding:7px 10px;font-size:12px;">📤 发文字到电脑</button>
-        </div>
-        <div id="clipSendWrap" class="clip-send-wrap hidden">
-          <textarea id="clipSendInput" class="clip-textarea" placeholder="在此粘贴或输入文字/链接，发送后会直接写入电脑剪贴板（Ctrl+V 可直接粘贴）..."></textarea>
-          <div style="display:flex;gap:6px;">
-            <button id="clipPastePhoneBtn" class="btn" type="button" style="flex:1;padding:8px;font-size:12.5px;">📋 读手机剪贴板</button>
-            <button id="clipSendConfirmBtn" class="btn primary" type="button" style="flex:1;padding:8px;font-size:12.5px;font-weight:700;">发送到电脑</button>
+        <div id="clipCardBody">
+          <div id="clipPreview" class="clip-preview" title="点击复制电脑剪贴板">点击「读电脑」即可同步文字、链接或电脑截图</div>
+          <div id="clipImgBox" class="clip-img-box hidden">
+            <img id="clipImgThumb" class="clip-img-thumb" alt="剪贴板图片预览" />
+            <div class="clip-img-foot">
+              <span id="clipImgMeta">🖼️ 剪贴板图片</span>
+              <div style="display:flex;gap:5px;">
+                <button id="clipZoomImgBtn" class="pill" type="button" style="padding:3px 9px;font-size:11px;">🔍 看大图</button>
+                <button id="clipSaveImgBtn" class="pill active" type="button" style="padding:3px 9px;font-size:11px;">📥 保存 / 分享</button>
+              </div>
+            </div>
+          </div>
+          <div class="clip-actions">
+            <button id="clipCopyPcBtn" class="pill" type="button" style="flex:1;padding:7px 8px;font-size:12px;">📥 读电脑</button>
+            <button id="clipToggleSendBtn" class="pill" type="button" style="flex:1;padding:7px 8px;font-size:12px;">📤 发文字</button>
+            <button id="clipSendImgBtn" class="pill" type="button" style="flex:1;padding:7px 8px;font-size:12px;">🖼️ 发图片</button>
+            <input id="clipImgFileInput" type="file" accept="image/*" class="hidden" />
+          </div>
+          <div id="clipSendWrap" class="clip-send-wrap hidden">
+            <textarea id="clipSendInput" class="clip-textarea" placeholder="在此粘贴文字/链接（也支持直接粘贴图片），发送后会写入电脑剪贴板（Ctrl+V 直接粘贴）..."></textarea>
+            <div style="display:flex;gap:6px;">
+              <button id="clipPastePhoneBtn" class="btn" type="button" style="flex:1;padding:8px;font-size:12.5px;">📋 读手机文字</button>
+              <button id="clipSendConfirmBtn" class="btn primary" type="button" style="flex:1;padding:8px;font-size:12.5px;font-weight:700;">发送到电脑</button>
+            </div>
           </div>
         </div>
       </div>
@@ -2597,10 +2713,13 @@
         <div id="recentStrip" class="recent-strip"></div>
       </div>
 
-      <!-- 存储总览（85% 橙 / 92% 红告警 + 清理建议大文件扫描 + 回收站保护） -->
+      <!-- 存储总览（85% 橙 / 92% 红告警 + 清理建议大文件扫描 + 电脑/云端双回收站） -->
       <div class="section-title">
         <span>💾 存储总览</span>
-        <span class="ro-badge">🛡️ 删电脑进回收站 · 防误删</span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button id="openCloudTrashBtn" class="pill" type="button" style="padding:2px 9px;font-size:11.5px;">🗑️ 云端回收站</button>
+          <span class="ro-badge">🛡️ 双端回收站防误删</span>
+        </div>
       </div>
       <div id="driveList" class="drive-list"></div>
     </div>
@@ -2642,8 +2761,6 @@
         </div>
         <div class="controls-right">
           <button class="pill" id="viewToggleBtn" type="button">⊞ 网格</button>
-          <button class="pill hidden" id="timelineToggleBtn" type="button">📅 按月</button>
-          <button class="pill" id="fmtGroupToggleBtn" type="button">🧩 按格式</button>
           <button class="pill" id="selectModeBtn" type="button">☑️ 多选</button>
         </div>
       </div>
@@ -2830,10 +2947,6 @@
             </div>
             <div class="bar" style="margin-top:8px;"><div id="cloudDriveCapBar" class="bar-fill" style="width:0%"></div></div>
           </div>
-          <div class="link-grid">
-            <a id="llbotWebuiLink" class="link-btn" href="#" target="_blank" rel="noopener" style="display:none">🤖 LLBot 后台 (:3080)</a>
-            <a id="astrbotWebuiLink" class="link-btn" href="#" target="_blank" rel="noopener" style="display:none">✨ AstrBot 后台 (:6185)</a>
-          </div>
         </div>
 
         <!-- 5. 上传与 QQ 通道 -->
@@ -2914,27 +3027,38 @@
           </div>
         </div>
 
-        <!-- 8. 危险操作区 -->
-        <div class="section-title" style="color:var(--danger);">⚠️ 危险操作区</div>
+        <!-- 8. 高级运维与退出 -->
+        <div class="section-title">🔧 高级运维与退出</div>
         <div class="set-group danger-zone">
-          <div class="set-row">
-            <div class="set-row-main">
-              <div class="set-row-title">清理缩略图与临时包</div>
-              <div id="cacheStatsText" class="set-row-sub">统计中...</div>
+          <button id="toggleAdvOpsBtn" class="set-collapse-btn" type="button" style="padding:10px 0;">
+            <span>🔧 高级运维（后台入口 / 缓存 / 重置记录）</span>
+            <span id="advOpsChevron" style="color:var(--sub);font-size:15px;">›</span>
+          </button>
+          <div id="advOpsCollapseWrap" class="hidden" style="padding-bottom:6px;">
+            <div class="link-grid" style="margin:6px 0 10px;">
+              <a id="llbotWebuiLink" class="link-btn" href="#" target="_blank" rel="noopener" style="display:none">🤖 LLBot 后台 (:3080)</a>
+              <a id="astrbotWebuiLink" class="link-btn" href="#" target="_blank" rel="noopener" style="display:none">✨ AstrBot 后台 (:6185)</a>
             </div>
-            <button id="clearCacheBtn" class="pill danger-btn" type="button">清理</button>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title">清理缩略图与临时包</div>
+                <div id="cacheStatsText" class="set-row-sub">统计中...</div>
+              </div>
+              <button id="clearCacheBtn" class="pill danger-btn" type="button">清理</button>
+            </div>
+            <div class="set-row">
+              <div class="set-row-main">
+                <div class="set-row-title">本地快捷记录</div>
+                <div class="set-row-sub">清空历史浏览胶囊或重置首页入口</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                <button id="setClearRecentsBtn" class="pill danger-btn" type="button" style="padding:4px 9px;font-size:11.5px;">清历史</button>
+                <button id="setResetShortcutsBtn" class="pill danger-btn" type="button" style="padding:4px 9px;font-size:11.5px;">重置入口</button>
+              </div>
+            </div>
           </div>
-          <div class="set-row">
-            <div class="set-row-main">
-              <div class="set-row-title">本地快捷记录</div>
-              <div class="set-row-sub">清空历史浏览胶囊或重置首页入口</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-shrink:0;">
-              <button id="setClearRecentsBtn" class="pill danger-btn" type="button" style="padding:4px 9px;font-size:11.5px;">清历史</button>
-              <button id="setResetShortcutsBtn" class="pill danger-btn" type="button" style="padding:4px 9px;font-size:11.5px;">重置入口</button>
-            </div>
-          </div>
-          <div class="set-row" style="padding-top:10px;">
+          <div style="border-top:0.5px solid var(--border);margin:4px 0 8px;"></div>
+          <div class="set-row" style="padding-top:4px;">
             <button id="logoutBtn" class="btn danger-btn" style="width:100%;padding:10px;font-weight:700;" type="button">退出当前设备登录</button>
           </div>
         </div>
@@ -2994,8 +3118,7 @@
 
         <div id="dlActionWrap" style="display:flex;flex-direction:column;gap:8px;">
           <button id="dlNativeShareBtn" class="btn primary hidden" type="button" style="width:100%;padding:12px;font-size:14.5px;font-weight:700;">📤 选择保存位置（文件 / 相册 / 转发）</button>
-          <a id="dlRealSafariBtn" class="btn primary hidden" href="#" style="width:100%;padding:12px;text-align:center;text-decoration:none;font-size:14.5px;font-weight:700;">🧭 直接在 Safari App 中下载</a>
-          <a id="dlSafariLink" class="btn primary hidden" href="#" target="_blank" rel="noopener" style="width:100%;padding:11px;text-align:center;text-decoration:none;font-weight:600;">🌐 打开下载中转页</a>
+          <a id="dlSafariLink" class="btn primary hidden" href="#" style="width:100%;padding:12px;text-align:center;text-decoration:none;font-size:14px;font-weight:700;">🧭 在 Safari 中直接下载</a>
           <button id="dlSendQQBtn" class="btn green hidden" type="button" style="width:100%;padding:10px;font-weight:600;">📨 改为走腾讯高速发到 QQ</button>
         </div>
 
@@ -3008,11 +3131,11 @@
     </div>
   </div>
 
-  <!-- 三选一上传方式弹窗（手机本地 / QQ / 微信） -->
+  <!-- 精简上传方式弹窗 -->
   <div id="uploadSourceMask" class="modal-mask" style="z-index:76;">
     <div class="modal" style="max-width:390px;">
       <div class="modal-head">
-        <div class="modal-title">📤 选择上传方式</div>
+        <div class="modal-title">📤 上传文件</div>
         <button id="closeUploadSourceBtn" class="btn" type="button">关闭</button>
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
@@ -3032,38 +3155,8 @@
           <span style="color:var(--muted);font-size:18px;">›</span>
         </button>
 
-        <button id="upSrcQQBtn" class="sheet-action-btn" type="button" style="text-align:left;padding:12px 14px;">
-          <div style="display:flex;flex-direction:column;gap:2px;">
-            <span style="font-weight:700;font-size:14.5px;">🐧 从 QQ 上传文件</span>
-            <span style="font-size:12px;color:var(--sub);">转发给机器人「QQ机器人」，秒进云端 QQ接收文件</span>
-          </div>
-          <span style="color:var(--muted);font-size:18px;">›</span>
-        </button>
-        <div id="upSrcQQGuide" class="dl-tip-box hidden" style="margin-top:-2px;">
-          <strong>🐧 QQ 一键传文件方法：</strong><br/>
-          1. 在 QQ 里把任意文件直接转发给机器人 <strong>「QQ机器人」</strong>（发图片时附带文字 <strong>保存</strong>）。<br/>
-          2. 机器人会自动存进 <strong>☁️ 云端空间/QQ接收文件/</strong>。
-          <div style="display:flex;gap:8px;margin-top:10px;">
-            <button id="upSrcOpenQQDirBtn" class="btn primary" type="button" style="flex:1;padding:9px;font-size:13px;">📂 查看 QQ 接收文件</button>
-            <a href="mqq://" class="btn" style="padding:9px 12px;font-size:13px;text-decoration:none;">💬 打开 QQ</a>
-          </div>
-        </div>
-
-        <button id="upSrcWechatBtn" class="sheet-action-btn" type="button" style="text-align:left;padding:12px 14px;">
-          <div style="display:flex;flex-direction:column;gap:2px;">
-            <span style="font-weight:700;font-size:14.5px;">💚 从微信上传文件</span>
-            <span style="font-size:12px;color:var(--sub);">2 步快传：转存到“文件”或直接转给 QQ 机器人</span>
-          </div>
-          <span style="color:var(--muted);font-size:18px;">›</span>
-        </button>
-        <div id="upSrcWechatGuide" class="dl-tip-box hidden" style="margin-top:-2px;">
-          <strong>💚 微信文件最快 2 种传法：</strong><br/>
-          • <strong>直进云盘</strong>：微信打开文件 → 右上角 <code>...</code> → <strong>用其他应用打开 → QQ → 发给「QQ机器人」</strong>。<br/>
-          • <strong>传到电脑指定目录</strong>：微信打开文件 → <strong>用其他应用打开 → 存储到“文件”</strong> → 点下方按钮选取。
-          <div style="display:flex;gap:8px;margin-top:10px;">
-            <button id="upSrcWechatPickBtn" class="btn primary" type="button" style="flex:1;padding:9px;font-size:13px;">📂 已存好，立即选取</button>
-            <a href="weixin://" class="btn" style="padding:9px 12px;font-size:13px;text-decoration:none;">💬 打开微信</a>
-          </div>
+        <div style="font-size:11.5px;color:var(--muted);line-height:1.5;padding:2px 2px 0;">
+          💡 QQ/微信文件也可直接转发给机器人「QQ机器人」，自动存入 <a id="upSrcOpenQQDirBtn" href="javascript:void(0)" style="color:var(--accent);text-decoration:none;font-weight:600;">云盘/QQ接收文件</a>。
         </div>
       </div>
     </div>
@@ -3135,6 +3228,45 @@
           <button id="submitRenameBtn" class="btn primary" type="submit" style="flex:1;padding:10px;font-weight:700;">保存新名称</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 云端回收站弹窗（7 天内一键原路径还原，含画廊日记/EXIF） -->
+  <div id="cloudTrashMask" class="modal-mask" style="z-index:80;">
+    <div class="modal" style="max-width:520px;">
+      <div class="modal-head">
+        <div class="modal-title">🗑️ 云端回收站（7 天自动保留）</div>
+        <button id="closeCloudTrashBtn" class="btn" type="button">关闭</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div id="cloudTrashSummary" style="font-size:12px;color:var(--sub);">正在读取云端回收站...</div>
+        <div id="cloudTrashBar" class="hidden" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="trashSelectAllBtn" class="pill" type="button" style="padding:4px 10px;font-size:11.5px;">☑️ 全选</button>
+            <button id="trashRestoreSelBtn" class="pill active" type="button" style="padding:4px 10px;font-size:11.5px;">♻️ 还原所选</button>
+          </div>
+          <button id="trashEmptyAllBtn" class="pill" type="button" style="padding:4px 10px;font-size:11.5px;color:var(--danger);border-color:rgba(255,69,58,0.35);">🔥 清空回收站</button>
+        </div>
+        <div id="cloudTrashList" class="trash-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 剪贴板图片大图预览弹窗 -->
+  <div id="clipZoomMask" class="modal-mask" style="z-index:82;">
+    <div class="modal" style="max-width:600px;">
+      <div class="modal-head">
+        <div class="modal-title" id="clipZoomTitle">🖼️ 剪贴板图片</div>
+        <button id="closeClipZoomBtn" class="btn" type="button">关闭</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;align-items:center;">
+        <img id="clipZoomImg" style="max-width:100%;max-height:62dvh;object-fit:contain;border-radius:10px;background:var(--bg);" alt="剪贴板高清图" />
+        <div style="font-size:11.5px;color:var(--sub);text-align:center;">👆 手机端可直接长按上方图片存到相册，或点下方保存 / 分享</div>
+        <div style="display:flex;gap:8px;width:100%;">
+          <button id="clipZoomCopyBtn" class="btn" type="button" style="flex:1;padding:9px;font-size:12.5px;">📋 复制图片</button>
+          <button id="clipZoomSaveBtn" class="btn primary" type="button" style="flex:1;padding:9px;font-size:12.5px;font-weight:700;">📥 保存 / 分享</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -3308,6 +3440,15 @@
     </div>
   </div>
 
+  <!-- 全窗口拖放即传遮罩 -->
+  <div id="driveDropOverlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-box">
+      <div class="drop-overlay-ico">📤</div>
+      <div class="drop-overlay-title">松开鼠标，立即上传文件</div>
+      <div id="driveDropSub" class="drop-overlay-sub">支持多文件与大文件自动分片断点续传</div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -3325,8 +3466,6 @@
       sort: "name",
       order: "asc",
       viewMode: "list",       // "list" | "grid"
-      gridTimeline: safeGetStore("pcfileweb_grid_timeline", "0") === "1",
-      groupByFormat: safeGetStore("pcfileweb_group_fmt", "0") === "1",
       manualViewChoice: null, // null -> auto grid for photo folders
       selectMode: false,
       selectedMap: new Map(), // path -> item
@@ -3794,6 +3933,7 @@
         const s = await api("/api/pc-status");
         setOnlineState(true);
         if ($("pcHostTitle")) $("pcHostTitle").textContent = s.standby_mode ? "☁️ 上海云主机" : "🖥️ 主机状态";
+        if ($("pcRemoteRow")) $("pcRemoteRow").classList.toggle("hidden", Boolean(s.standby_mode || state.standbyMode));
         if (typeof s.uptime_seconds === "number") {
           $("pcUptimeText").textContent = fmtUptime(s.uptime_seconds);
         }
@@ -3833,6 +3973,10 @@
           $("battBar").className = "mini-bar-fill green";
           $("metricBatt").className = "metric-tile";
           $("battSub").textContent = "主机在线";
+        }
+        if ($("pcMiniSummary")) {
+          const bTxt = typeof s.battery_percent === "number" ? `${s.battery_percent}%${s.power_plugged ? "⚡" : ""}` : "在线";
+          $("pcMiniSummary").textContent = `CPU ${cpu}% · 内存 ${mem}% · ${bTxt}`;
         }
       } catch {
         setOnlineState(false);
@@ -3945,17 +4089,6 @@
       const isGrid = state.viewMode === "grid";
       $("viewToggleBtn").textContent = isGrid ? "⊞ 网格中" : "⊞ 网格";
       $("viewToggleBtn").classList.toggle("active", isGrid);
-      const tb = $("timelineToggleBtn");
-      if (tb) {
-        tb.classList.toggle("hidden", !isGrid);
-        tb.classList.toggle("active", state.gridTimeline && !state.groupByFormat);
-        tb.textContent = (state.gridTimeline && !state.groupByFormat) ? "📅 按月中" : "📅 按月";
-      }
-      const fb = $("fmtGroupToggleBtn");
-      if (fb) {
-        fb.classList.toggle("active", state.groupByFormat);
-        fb.textContent = state.groupByFormat ? "🧩 按格式中" : "🧩 按格式";
-      }
     }
 
     function renderShortcutsGrid() {
@@ -4138,6 +4271,7 @@
       const data = await api("/api/home");
       state.standbyMode = Boolean(data.standby_mode);
       if ($("standbyBanner")) $("standbyBanner").classList.toggle("hidden", !state.standbyMode);
+      if ($("pcRemoteRow")) $("pcRemoteRow").classList.toggle("hidden", state.standbyMode);
       state.uploadDir = data.upload_dir || "";
       state.favorites = data.quick_dirs || data.favorites || [];
       state.drives = data.drives || [];
@@ -4189,9 +4323,14 @@
           </div>`;
       }).join("");
 
-      // 异步不阻塞拉取电脑实时状态与跨端剪贴板
+      // 异步不阻塞拉取电脑实时状态、跨端剪贴板与云端回收站角标
       loadPcStatus(false);
       loadClipboard(true);
+      loadCloudTrashBadge(true);
+      if (new URLSearchParams(location.search).get("open_trash") === "1") {
+        try { history.replaceState(null, "", location.pathname); } catch (_) {}
+        openCloudTrashModal();
+      }
     }
 
     async function loadActivityTab() {
@@ -4468,16 +4607,6 @@
       if (item.kind === "pdf" || item.kind === "text" || item.kind === "docx" || item.kind === "office") return "doc";
       return "other";
     }
-    function _itemFormatBucket(item) {
-      const ext = _fileExtLow(item);
-      if (RAW_FILE_EXTS.has(ext)) return { key: "raw", label: "🎞️ NEF / RAW 原始底片", order: 1 };
-      if (ext === ".jpg" || ext === ".jpeg") return { key: "jpg", label: "🖼️ 非 NEF 照片 · JPG / JPEG", order: 2 };
-      if (ext === ".png") return { key: "png", label: "🎨 非 NEF 照片 · PNG", order: 3 };
-      if (item.kind === "image") return { key: "other_img", label: "✨ 非 NEF 照片 · 其他图片", order: 4 };
-      if (item.kind === "video") return { key: "video", label: "🎬 视频文件", order: 5 };
-      if (item.kind === "pdf" || item.kind === "text" || item.kind === "docx" || item.kind === "office") return { key: "doc", label: "📄 文档与笔记", order: 6 };
-      return { key: "other", label: "📦 其他文件", order: 7 };
-    }
 
     function renderTypeFilters() {
       const row = $("typeFilterRow");
@@ -4608,29 +4737,6 @@
           </div>`;
       };
 
-      if (state.groupByFormat) {
-        const dirs = [];
-        const groups = new Map();
-        items.forEach((it, idx) => {
-          if (it.is_dir) { dirs.push({ it, idx }); return; }
-          const b = _itemFormatBucket(it);
-          if (!groups.has(b.key)) groups.set(b.key, { ...b, items: [] });
-          groups.get(b.key).items.push({ it, idx });
-        });
-        let html = "";
-        if (dirs.length) {
-          html += `<div class="timeline-head"><span>📁 文件夹</span><span>${dirs.length} 项</span></div>`;
-          html += `<div class="list-card">${dirs.map(({ it, idx }) => buildRowHtml(it, idx)).join("")}</div>`;
-        }
-        const sortedGroups = Array.from(groups.values()).sort((a, b) => a.order - b.order);
-        html += sortedGroups.map((g) => `
-          <div class="timeline-head"><span>${esc(g.label)}</span><span>${g.items.length} 项</span></div>
-          <div class="list-card">${g.items.map(({ it, idx }) => buildRowHtml(it, idx)).join("")}</div>
-        `).join("");
-        $("contentArea").innerHTML = html;
-        return;
-      }
-
       $("contentArea").innerHTML = `<div class="list-card">${items.map((item, idx) => buildRowHtml(item, idx)).join("")}</div>`;
     }
 
@@ -4690,41 +4796,7 @@
       };
 
       if (files.length) {
-        if (state.groupByFormat) {
-          const groups = new Map();
-          files.forEach((entry) => {
-            const b = _itemFormatBucket(entry.it);
-            if (!groups.has(b.key)) groups.set(b.key, { ...b, items: [] });
-            groups.get(b.key).items.push(entry);
-          });
-          const sortedGroups = Array.from(groups.values()).sort((a, b) => a.order - b.order);
-          html += sortedGroups.map((g) => `
-            <div class="timeline-head"><span>${esc(g.label)}</span><span>${g.items.length} 项</span></div>
-            <div class="media-grid">${g.items.map(renderTile).join("")}</div>
-          `).join("");
-        } else if (state.gridTimeline) {
-          const groups = new Map();
-          files.forEach((entry) => {
-            const ts = Number(entry.it.mtime || 0);
-            let key = "0000-00", label = "未知日期";
-            if (ts > 0) {
-              const dt = new Date(ts * 1000);
-              const y = dt.getFullYear();
-              const m = String(dt.getMonth() + 1).padStart(2, "0");
-              key = `${y}-${m}`;
-              label = `${y}年${m}月`;
-            }
-            if (!groups.has(key)) groups.set(key, { key, label, items: [] });
-            groups.get(key).items.push(entry);
-          });
-          const sortedGroups = Array.from(groups.values()).sort((a, b) => b.key.localeCompare(a.key));
-          html += sortedGroups.map((g) => `
-            <div class="timeline-head"><span>📅 ${esc(g.label)}</span><span>${g.items.length} 项</span></div>
-            <div class="media-grid">${g.items.map(renderTile).join("")}</div>
-          `).join("");
-        } else {
-          html += `<div class="media-grid">${files.map(renderTile).join("")}</div>`;
-        }
+        html += `<div class="media-grid">${files.map(renderTile).join("")}</div>`;
       }
 
       $("contentArea").innerHTML = html;
@@ -5752,8 +5824,6 @@
       $("dlProgWrap").classList.add("hidden");
       $("dlImgFallbackWrap").classList.add("hidden");
       $("dlNativeShareBtn").classList.add("hidden");
-      $("dlRealSafariBtn").classList.add("hidden");
-      $("dlRealSafariBtn").className = "btn primary hidden";
       $("dlSafariLink").classList.add("hidden");
       $("dlSafariLink").className = "btn hidden";
       $("dlSendQQBtn").classList.toggle("hidden", !opts.filePath || (size > 0 && size > 100 * 1024 * 1024));
@@ -5781,8 +5851,6 @@
             `• 用 ${IOS_BROWSER_NAME} 直接下载的文件：在 iPhone <strong>「文件」App → 我的 iPhone → ${IOS_BROWSER_NAME}</strong> 中查看。`;
           return;
         }
-        $("dlSafariLink").setAttribute("target", "_blank");
-        $("dlSafariLink").removeAttribute("download");
         let landingHost = location.host;
         let landingPath = pageHref || "";
         let isLanding = false;
@@ -5798,22 +5866,21 @@
         }
         if (isLanding && location.protocol === "https:") {
           const suffix = isImgMode ? "" : "?go=1";
-          $("dlRealSafariBtn").href = `x-safari-https://${landingHost}${landingPath}${suffix}`;
-          $("dlRealSafariBtn").className = isPrimary ? "btn primary" : "btn";
-          $("dlRealSafariBtn").textContent = isImgMode
-            ? `🧭 存相册方式 2：跳 Safari 打开原图${directOn ? "（⚡同Wi-Fi直连）" : ""}`
-            : (directOn ? "⚡ 在 Safari 中同 Wi-Fi 直连下载（极速推荐）" : "🧭 直接在 Safari App 中下载（推荐）");
-          $("dlSafariLink").href = pageHref;
-          $("dlSafariLink").className = "btn";
-          $("dlSafariLink").textContent = directOn
-            ? "🌐 打开同 Wi-Fi 直连下载页"
-            : "🌐 打开防白屏下载页（可点右下角 🧭 切 Safari）";
-        } else {
-          $("dlSafariLink").href = pageHref;
+          $("dlSafariLink").href = `x-safari-https://${landingHost}${landingPath}${suffix}`;
+          $("dlSafariLink").removeAttribute("target");
+          $("dlSafariLink").removeAttribute("download");
           $("dlSafariLink").className = isPrimary ? "btn primary" : "btn";
           $("dlSafariLink").textContent = isImgMode
-            ? "🌐 存相册方式 2：在 Safari 打开原图"
-            : "🌐 打开下载页（点右下角 🧭 切 Safari）";
+            ? `🧭 在 Safari 打开原图${directOn ? "（⚡同Wi-Fi直连）" : ""}`
+            : (directOn ? "⚡ 在 Safari 同 Wi-Fi 直连下载" : "🧭 在 Safari 中直接下载");
+        } else {
+          $("dlSafariLink").href = pageHref;
+          $("dlSafariLink").setAttribute("target", "_blank");
+          $("dlSafariLink").removeAttribute("download");
+          $("dlSafariLink").className = isPrimary ? "btn primary" : "btn";
+          $("dlSafariLink").textContent = isImgMode
+            ? "🌐 在 Safari 打开原图"
+            : "⬇️ 浏览器直接下载";
         }
       }
 
@@ -5962,9 +6029,6 @@
       if (!dlState.readyFile) return;
       await _invokeNativeShare(dlState.readyFile, false);
     });
-    $("dlRealSafariBtn").addEventListener("click", () => {
-      setTimeout(refreshActivityBadge, 1800);
-    });
     $("dlSafariLink").addEventListener("click", () => {
       setTimeout(refreshActivityBadge, 1500);
     });
@@ -6071,21 +6135,67 @@
       openFileActionSheet(items);
     });
 
-    // ==================== 跨端共享剪贴板（1ms 原生读写） ====================
+    // ==================== 跨端共享剪贴板（文字 + 图片双向直传） ====================
     let _lastPcClipboard = "";
-    async function loadClipboard(silent = false) {
-      try {
-        const d = await api("/api/clipboard");
-        _lastPcClipboard = d.text || "";
-        const tag = $("clipSourceTag");
-        if (tag) tag.textContent = d.source === "cloud" ? "云端暂存" : "手机 ↔ 电脑";
-        const box = $("clipPreview");
+    let _lastClipHasImg = false;
+    let _lastClipImgSeq = 0;
+    let _lastClipSource = "pc";
+
+    function renderClipboardState(d) {
+      _lastPcClipboard = d.text || "";
+      _lastClipHasImg = Boolean(d.has_image);
+      _lastClipImgSeq = Number(d.image_seq || 0);
+      _lastClipSource = d.source || "pc";
+      const tag = $("clipSourceTag");
+      if (tag) {
+        const baseLbl = _lastClipSource === "cloud" ? "云端暂存" : "手机 ↔ 电脑";
+        const clipFolded = localStorage.getItem("pcmd_fold_clip") === "1";
+        if (clipFolded) {
+          tag.textContent = _lastClipHasImg ? `${baseLbl} · 🖼️ 有图片` : (_lastPcClipboard ? `${baseLbl} · ${_lastPcClipboard.length}字` : `${baseLbl} · 空`);
+        } else {
+          tag.textContent = baseLbl;
+        }
+      }
+      const box = $("clipPreview");
+      const imgBox = $("clipImgBox");
+      const imgEl = $("clipImgThumb");
+      const metaEl = $("clipImgMeta");
+
+      if (_lastClipHasImg) {
+        const srcUrl = `/api/clipboard/image?seq=${_lastClipImgSeq || Date.now()}`;
+        imgBox.classList.remove("hidden");
+        if (imgEl.dataset.seq !== String(_lastClipImgSeq) || !imgEl.getAttribute("src")) {
+          imgEl.dataset.seq = String(_lastClipImgSeq);
+          imgEl.onload = () => {
+            const w = d.image_w || imgEl.naturalWidth || 0;
+            const h = d.image_h || imgEl.naturalHeight || 0;
+            const szTxt = d.image_size ? ` · ${fmtSize(d.image_size)}` : "";
+            metaEl.textContent = `🖼️ ${_lastClipSource === "cloud" ? "云端" : "电脑"}剪贴板图片${w && h ? ` · ${w}×${h}` : ""}${szTxt}`;
+          };
+          imgEl.src = srcUrl;
+        }
+        if (box) {
+          box.textContent = _lastPcClipboard
+            ? _lastPcClipboard.replace(/\s+/g, " ").slice(0, 140)
+            : `🖼️ ${_lastClipSource === "cloud" ? "云端" : "电脑"}剪贴板包含图片（点击下方保存/看大图）`;
+        }
+      } else {
+        imgBox.classList.add("hidden");
+        imgEl.removeAttribute("src");
+        imgEl.dataset.seq = "";
         if (box) {
           box.textContent = _lastPcClipboard
             ? _lastPcClipboard.replace(/\s+/g, " ").slice(0, 140)
             : "（电脑剪贴板当前为空）";
         }
-        if (!silent) showToast("已刷新剪贴板", 1100);
+      }
+    }
+
+    async function loadClipboard(silent = false) {
+      try {
+        const d = await api("/api/clipboard");
+        renderClipboardState(d);
+        if (!silent) showToast(_lastClipHasImg ? "已刷新剪贴板（检测到图片）" : "已刷新剪贴板", 1300);
       } catch (e) {
         if (!silent) showToast(`读取剪贴板失败：${e.message}`);
       }
@@ -6094,9 +6204,11 @@
     async function copyPcClipboardToPhone() {
       try {
         const d = await api("/api/clipboard");
-        _lastPcClipboard = d.text || "";
-        const box = $("clipPreview");
-        if (box) box.textContent = _lastPcClipboard ? _lastPcClipboard.replace(/\s+/g, " ").slice(0, 140) : "（电脑剪贴板当前为空）";
+        renderClipboardState(d);
+        if (_lastClipHasImg && !_lastPcClipboard) {
+          openClipZoomModal();
+          return;
+        }
         if (!_lastPcClipboard) {
           showToast("电脑剪贴板当前是空的");
           return;
@@ -6113,9 +6225,184 @@
       }
     }
 
+    function openClipZoomModal() {
+      if (!_lastClipHasImg) { showToast("剪贴板当前没有图片"); return; }
+      const url = `/api/clipboard/image?seq=${_lastClipImgSeq || Date.now()}`;
+      $("clipZoomTitle").textContent = _lastClipSource === "cloud" ? "🖼️ 云端剪贴板图片" : "🖼️ 电脑剪贴板图片";
+      $("clipZoomImg").src = url;
+      $("clipZoomMask").classList.add("show");
+    }
+
+    async function saveOrShareClipboardImage() {
+      if (!_lastClipHasImg) { showToast("剪贴板当前没有图片"); return; }
+      showToast("⏳ 正在读取剪贴板图片...", 1500);
+      try {
+        const r = await fetch(`/api/clipboard/image?seq=${_lastClipImgSeq || Date.now()}`, { credentials: "same-origin" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const blob = await r.blob();
+        const ext = (blob.type || "").includes("jpeg") ? "jpg" : "png";
+        const fname = `pc_clipboard_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`;
+        if (navigator.share) {
+          try {
+            const f = new File([blob], fname, { type: blob.type || "image/png" });
+            if (!navigator.canShare || navigator.canShare({ files: [f] })) {
+              await navigator.share({ files: [f], title: fname });
+              return;
+            }
+          } catch (se) {
+            if (se && se.name === "AbortError") return;
+          }
+        }
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objUrl;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+        showToast(`✅ 已保存：${fname}`, 2200);
+      } catch (e) {
+        showToast(`❌ 保存失败：${e.message}`);
+      }
+    }
+
+    async function copyClipboardImageToLocalClip() {
+      if (!_lastClipHasImg) return;
+      try {
+        const r = await fetch(`/api/clipboard/image?seq=${_lastClipImgSeq || Date.now()}`, { credentials: "same-origin" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        let blob = await r.blob();
+        // ClipboardItem widely requires image/png; convert JPEG via canvas if needed
+        if (blob.type !== "image/png") {
+          const bmpUrl = URL.createObjectURL(blob);
+          const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = bmpUrl; });
+          const c = document.createElement("canvas");
+          c.width = im.naturalWidth; c.height = im.naturalHeight;
+          c.getContext("2d").drawImage(im, 0, 0);
+          URL.revokeObjectURL(bmpUrl);
+          blob = await new Promise((res) => c.toBlob(res, "image/png"));
+        }
+        if (navigator.clipboard && window.ClipboardItem) {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          showToast("✅ 已复制到本机剪贴板，可直接粘贴", 2200);
+        } else {
+          showToast("当前浏览器不支持写入图片剪贴板，请点「保存/分享」或长按图片", 2600);
+        }
+      } catch (e) {
+        showToast("当前浏览器拦截了图片复制，请直接长按上方图片或点「保存/分享」", 2600);
+      }
+    }
+
+    async function sendImageToPcClipboard(file) {
+      if (!file) return;
+      if (file.size > 20 * 1024 * 1024) {
+        showToast("❌ 图片不能超过 20MB", 2600);
+        return;
+      }
+      const btn = $("clipSendImgBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳ 发送中...";
+      try {
+        const r = await fetch("/api/clipboard/image", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+          body: file,
+        });
+        const res = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(res.detail || `HTTP ${r.status}`);
+        renderClipboardState({
+          text: "",
+          has_image: true,
+          image_seq: res.image_seq || Date.now(),
+          image_w: res.width || 0,
+          image_h: res.height || 0,
+          image_size: res.size || 0,
+          source: res.source || "pc",
+        });
+        showToast(
+          res.source === "cloud"
+            ? `✅ 已存入云端图片剪贴板（${res.width}×${res.height}）`
+            : `✅ 已写入电脑剪贴板（${res.width}×${res.height}），电脑按 Ctrl+V 直接粘贴！`,
+          3000
+        );
+      } catch (e) {
+        showToast(`❌ 发送图片失败：${e.message}`, 3200);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🖼️ 发图片";
+      }
+    }
+
     $("clipRefreshBtn").addEventListener("click", () => loadClipboard(false));
+
+    // ---- 首页卡片折叠记忆（主机状态 & 跨端剪贴板） ----
+    function applyHomeCardFolds() {
+      const foldStatus = localStorage.getItem("pcmd_fold_status") === "1";
+      $("pcStatusBody").classList.toggle("hidden", foldStatus);
+      $("pcUptimeText").classList.toggle("hidden", foldStatus);
+      $("pcNetText").classList.toggle("hidden", foldStatus);
+      $("pcMiniSummary").classList.toggle("hidden", !foldStatus);
+      $("pcStatusFoldBtn").textContent = foldStatus ? "▾" : "▴";
+      $("pcStatusCard").style.paddingBottom = foldStatus ? "10px" : "";
+
+      const foldClip = localStorage.getItem("pcmd_fold_clip") === "1";
+      $("clipCardBody").classList.toggle("hidden", foldClip);
+      $("clipFoldBtn").textContent = foldClip ? "▾" : "▴";
+      $("clipboardCard").style.paddingBottom = foldClip ? "10px" : "";
+      if ($("clipSourceTag")) {
+        const baseLbl = _lastClipSource === "cloud" ? "云端暂存" : "手机 ↔ 电脑";
+        $("clipSourceTag").textContent = foldClip
+          ? (_lastClipHasImg ? `${baseLbl} · 🖼️ 有图片` : (_lastPcClipboard ? `${baseLbl} · ${_lastPcClipboard.length}字` : `${baseLbl} · 空`))
+          : baseLbl;
+      }
+    }
+    const toggleStatusFold = () => {
+      localStorage.setItem("pcmd_fold_status", localStorage.getItem("pcmd_fold_status") === "1" ? "0" : "1");
+      applyHomeCardFolds();
+    };
+    const toggleClipFold = () => {
+      localStorage.setItem("pcmd_fold_clip", localStorage.getItem("pcmd_fold_clip") === "1" ? "0" : "1");
+      applyHomeCardFolds();
+    };
+    $("pcStatusFoldBtn").addEventListener("click", toggleStatusFold);
+    $("pcStatusHeadClick").addEventListener("click", toggleStatusFold);
+    $("clipFoldBtn").addEventListener("click", toggleClipFold);
+    $("clipHeadClick").addEventListener("click", toggleClipFold);
+    applyHomeCardFolds();
     $("clipPreview").addEventListener("click", copyPcClipboardToPhone);
     $("clipCopyPcBtn").addEventListener("click", copyPcClipboardToPhone);
+    $("clipImgThumb").addEventListener("click", openClipZoomModal);
+    $("clipZoomImgBtn").addEventListener("click", openClipZoomModal);
+    $("clipSaveImgBtn").addEventListener("click", saveOrShareClipboardImage);
+    $("closeClipZoomBtn").addEventListener("click", () => $("clipZoomMask").classList.remove("show"));
+    $("clipZoomMask").addEventListener("click", (e) => { if (e.target === $("clipZoomMask")) $("clipZoomMask").classList.remove("show"); });
+    $("clipZoomSaveBtn").addEventListener("click", saveOrShareClipboardImage);
+    $("clipZoomCopyBtn").addEventListener("click", copyClipboardImageToLocalClip);
+
+    $("clipSendImgBtn").addEventListener("click", () => $("clipImgFileInput").click());
+    $("clipImgFileInput").addEventListener("change", () => {
+      const f = $("clipImgFileInput").files && $("clipImgFileInput").files[0];
+      $("clipImgFileInput").value = "";
+      if (f) sendImageToPcClipboard(f);
+    });
+    $("clipSendInput").addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const it of items) {
+        if (it.type && it.type.startsWith("image/")) {
+          const f = it.getAsFile();
+          if (f) {
+            e.preventDefault();
+            $("clipSendWrap").classList.add("hidden");
+            sendImageToPcClipboard(f);
+            return;
+          }
+        }
+      }
+    });
+
     $("clipToggleSendBtn").addEventListener("click", () => {
       const w = $("clipSendWrap");
       w.classList.toggle("hidden");
@@ -6151,8 +6438,7 @@
         });
         $("clipSendInput").value = "";
         $("clipSendWrap").classList.add("hidden");
-        _lastPcClipboard = txt;
-        $("clipPreview").textContent = txt.replace(/\s+/g, " ").slice(0, 140);
+        renderClipboardState({ text: txt, has_image: false, image_seq: 0, source: res.source || "pc" });
         showToast(res.source === "cloud" ? "✅ 已写入云端剪贴板" : "✅ 已写入电脑剪贴板（电脑 Ctrl+V 可直接粘贴）", 2600);
       } catch (e) {
         showToast(`❌ ${e.message}`);
@@ -6160,6 +6446,146 @@
         btn.disabled = false;
         btn.textContent = "发送到电脑";
       }
+    });
+
+    // ==================== 云端回收站管理（7天软删除 + 一键原路径还原） ====================
+    let _cloudTrashItems = [];
+    let _cloudTrashSelected = new Set();
+
+    async function loadCloudTrashBadge(silent = true) {
+      try {
+        const d = await api("/api/cloud/trash");
+        const cnt = Number(d.total_count || 0);
+        const btn = $("openCloudTrashBtn");
+        if (btn) btn.textContent = cnt > 0 ? `🗑️ 云端回收站 (${cnt})` : "🗑️ 云端回收站";
+        return d;
+      } catch (e) {
+        if (!silent) showToast(`读取云端回收站失败：${e.message}`);
+        return null;
+      }
+    }
+
+    function syncCloudTrashToolbar() {
+      const hasItems = _cloudTrashItems.length > 0;
+      $("cloudTrashBar").classList.toggle("hidden", !hasItems);
+      const selCnt = _cloudTrashSelected.size;
+      $("trashSelectAllBtn").textContent = (hasItems && selCnt === _cloudTrashItems.length) ? "☐ 取消全选" : "☑️ 全选";
+      $("trashRestoreSelBtn").textContent = selCnt > 0 ? `♻️ 还原所选 (${selCnt})` : "♻️ 还原所选";
+      $("trashRestoreSelBtn").disabled = selCnt === 0;
+    }
+
+    function renderCloudTrashList() {
+      const listEl = $("cloudTrashList");
+      if (!_cloudTrashItems.length) {
+        $("cloudTrashSummary").textContent = "云端回收站为空 · 删除云盘文件或画廊照片会自动暂存 7 天，随时可原路径还原。";
+        listEl.innerHTML = `<div class="empty" style="padding:26px 10px;">✨ 回收站干干净净</div>`;
+        syncCloudTrashToolbar();
+        return;
+      }
+      const totB = _cloudTrashItems.reduce((a, x) => a + Number(x.size || 0), 0);
+      $("cloudTrashSummary").textContent = `共 ${_cloudTrashItems.length} 项 · 占用 ${fmtSize(totB)} · 到期自动清理`;
+      listEl.innerHTML = _cloudTrashItems.map((it) => {
+        const chk = _cloudTrashSelected.has(it.id) ? "checked" : "";
+        const ico = it.is_dir ? "📁" : (it.is_gallery ? "🖼️" : "📄");
+        const galTag = it.has_gallery_meta ? `<span class="trash-gal-tag">含日记/参数</span>` : (it.is_gallery ? `<span class="trash-gal-tag">暗房画廊</span>` : "");
+        const delTime = it.deleted_at ? new Date(it.deleted_at * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+        return `
+          <div class="trash-row">
+            <input type="checkbox" class="trash-chk" data-tid="${esc(it.id)}" ${chk} style="width:16px;height:16px;accent-color:var(--accent);flex-shrink:0;" />
+            <span style="font-size:18px;flex-shrink:0;">${ico}</span>
+            <div class="trash-row-main">
+              <div class="trash-row-name">${esc(it.name)}${galTag}</div>
+              <div class="trash-row-sub">原位置：${esc(it.orig_rel || "/")} · ${fmtSize(it.size || 0)} · ${delTime} · 剩 ${it.days_left || 1} 天</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-shrink:0;">
+              <button class="pill" type="button" data-trash-restore="${esc(it.id)}" style="padding:4px 9px;font-size:11.5px;">♻️ 还原</button>
+              <button class="pill" type="button" data-trash-purge="${esc(it.id)}" style="padding:4px 7px;font-size:11.5px;color:var(--danger);" title="彻底删除">✕</button>
+            </div>
+          </div>`;
+      }).join("");
+      syncCloudTrashToolbar();
+    }
+
+    async function openCloudTrashModal() {
+      $("cloudTrashMask").classList.add("show");
+      $("cloudTrashSummary").textContent = "正在读取云端回收站...";
+      $("cloudTrashList").innerHTML = `<div class="empty" style="padding:20px;"><div class="spinner" style="margin-bottom:8px;"></div>加载中...</div>`;
+      $("cloudTrashBar").classList.add("hidden");
+      _cloudTrashSelected.clear();
+      const d = await loadCloudTrashBadge(false);
+      if (!d) {
+        $("cloudTrashSummary").textContent = "读取失败（请确认云端服务在线）";
+        $("cloudTrashList").innerHTML = "";
+        return;
+      }
+      _cloudTrashItems = d.items || [];
+      renderCloudTrashList();
+    }
+
+    async function restoreTrashIds(ids) {
+      if (!ids.length) return;
+      try {
+        const res = await api("/api/cloud/trash/restore", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids }),
+        });
+        const okN = (res.restored || []).length;
+        const failN = (res.failed || []).length;
+        showToast(okN ? `♻️ 已原路径还原 ${okN} 项${failN ? `（失败 ${failN}）` : ""}` : `❌ 还原失败：${(res.failed || [])[0] || "未知错误"}`, 2800);
+        if (okN) {
+          if (state.currentPath && String(state.currentPath).startsWith("cloud://")) openDir(state.currentPath);
+          refreshActivityBadge();
+        }
+        await openCloudTrashModal();
+      } catch (e) {
+        showToast(`❌ 还原失败：${e.message}`, 3200);
+      }
+    }
+
+    async function purgeTrashIds(ids, emptyAll = false) {
+      const ok = await askConfirm(
+        emptyAll ? "确认清空云端回收站" : "确认彻底删除",
+        emptyAll ? `确定要彻底清空云端回收站全部 ${_cloudTrashItems.length} 项吗？此操作无法恢复。` : "确定要彻底删除这一项吗？删除后将无法恢复。",
+        emptyAll ? "全部清空" : "彻底删除"
+      );
+      if (!ok) return;
+      try {
+        const res = await api("/api/cloud/trash/purge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(emptyAll ? { all: true } : { ids }),
+        });
+        showToast(`🔥 已彻底清理 ${res.purged || 0} 项`, 2200);
+        await openCloudTrashModal();
+      } catch (e) {
+        showToast(`❌ 清理失败：${e.message}`, 3000);
+      }
+    }
+
+    $("openCloudTrashBtn").addEventListener("click", openCloudTrashModal);
+    $("closeCloudTrashBtn").addEventListener("click", () => $("cloudTrashMask").classList.remove("show"));
+    $("cloudTrashMask").addEventListener("click", (e) => { if (e.target === $("cloudTrashMask")) $("cloudTrashMask").classList.remove("show"); });
+    $("trashSelectAllBtn").addEventListener("click", () => {
+      if (_cloudTrashSelected.size === _cloudTrashItems.length) _cloudTrashSelected.clear();
+      else _cloudTrashItems.forEach((x) => _cloudTrashSelected.add(x.id));
+      renderCloudTrashList();
+    });
+    $("trashRestoreSelBtn").addEventListener("click", () => restoreTrashIds(Array.from(_cloudTrashSelected)));
+    $("trashEmptyAllBtn").addEventListener("click", () => purgeTrashIds([], true));
+    $("cloudTrashList").addEventListener("change", (e) => {
+      const chk = e.target.closest(".trash-chk");
+      if (!chk) return;
+      const tid = chk.dataset.tid;
+      if (chk.checked) _cloudTrashSelected.add(tid);
+      else _cloudTrashSelected.delete(tid);
+      syncCloudTrashToolbar();
+    });
+    $("cloudTrashList").addEventListener("click", (e) => {
+      const rBtn = e.target.closest("[data-trash-restore]");
+      if (rBtn) { restoreTrashIds([rBtn.dataset.trashRestore]); return; }
+      const pBtn = e.target.closest("[data-trash-purge]");
+      if (pBtn) { purgeTrashIds([pBtn.dataset.trashPurge], false); return; }
     });
 
     // ==================== 文件整理（重命名 / 移动 / 电脑↔云端直传 / 回收站删除） ====================
@@ -6185,7 +6611,7 @@
       }
       $("actTransferBtn").classList.toggle("hidden", !allFiles || state.standbyMode);
       $("actTransferText").textContent = allCloud ? "💻 拉回到笔记本电脑（Tailscale 直传）" : "☁️ 备份到云端网盘（24h 在线）";
-      $("actDeleteText").textContent = allCloud ? "🗑️ 永久删除云端文件" : "🗑️ 删除（安全移入 Windows 回收站）";
+      $("actDeleteText").textContent = allCloud ? "🗑️ 删除（移入云端回收站 · 7天可还原）" : "🗑️ 删除（安全移入 Windows 回收站）";
       $("fileActionMask").classList.add("show");
       document.body.classList.add("no-scroll");
     }
@@ -6385,11 +6811,11 @@
       const allCloud = items.every((x) => String(x.path || "").startsWith("cloud://"));
       const names = items.slice(0, 3).map((x) => `「${x.name}」`).join("、") + (items.length > 3 ? ` 等 ${items.length} 项` : "");
       const ok = await askConfirm(
-        allCloud ? "确认永久删除云端文件" : "确认移入回收站",
+        allCloud ? "确认移入云端回收站" : "确认移入回收站",
         allCloud
-          ? `确定要永久删除云端 ${names} 吗？删除后无法恢复。`
+          ? `确定要将云端 ${names} 移入云端回收站吗？（保留 7 天，随时可在首页「云端回收站」原路径还原）`
           : `确定要将 ${names} 移入 Windows 回收站吗？（可在电脑回收站还原）`,
-        allCloud ? "永久删除" : "移入回收站"
+        allCloud ? "移入云端回收站" : "移入回收站"
       );
       if (!ok) return;
       try {
@@ -6401,8 +6827,9 @@
         const n = (res.deleted || []).length;
         const f = (res.failed || []).length;
         if (n) {
-          showToast(allCloud ? `✅ 已删除 ${n} 项${f ? `（失败 ${f}）` : ""}` : `✅ 已移入回收站 ${n} 项${f ? `（失败 ${f}）` : ""}`, 2600);
+          showToast(allCloud ? `✅ 已移入云端回收站 ${n} 项（7 天内可还原）${f ? `，失败 ${f}` : ""}` : `✅ 已移入回收站 ${n} 项${f ? `（失败 ${f}）` : ""}`, 2800);
           refreshActivityBadge();
+          if (allCloud) loadCloudTrashBadge(true);
           exitSelectMode();
           if (state.currentPath) await openDir(state.currentPath);
         } else if (f) {
@@ -6487,32 +6914,6 @@
       updateViewToggleBtn();
       renderContent(getDisplayedItems());
     });
-
-    if ($("timelineToggleBtn")) {
-      $("timelineToggleBtn").addEventListener("click", () => {
-        state.gridTimeline = !state.gridTimeline;
-        if (state.gridTimeline) {
-          state.groupByFormat = false;
-          safeSetStore("pcfileweb_group_fmt", "0");
-        }
-        safeSetStore("pcfileweb_grid_timeline", state.gridTimeline ? "1" : "0");
-        updateViewToggleBtn();
-        renderContent(getDisplayedItems());
-      });
-    }
-
-    if ($("fmtGroupToggleBtn")) {
-      $("fmtGroupToggleBtn").addEventListener("click", () => {
-        state.groupByFormat = !state.groupByFormat;
-        if (state.groupByFormat) {
-          state.gridTimeline = false;
-          safeSetStore("pcfileweb_grid_timeline", "0");
-        }
-        safeSetStore("pcfileweb_group_fmt", state.groupByFormat ? "1" : "0");
-        updateViewToggleBtn();
-        renderContent(getDisplayedItems());
-      });
-    }
 
     function closeNewNoteModal() {
       $("newNoteMask").classList.remove("show");
@@ -7113,8 +7514,6 @@
     });
 
     function openUploadSourceModal() {
-      $("upSrcQQGuide").classList.add("hidden");
-      $("upSrcWechatGuide").classList.add("hidden");
       const canHere = Boolean(state.currentPath && !state.isSearchMode && !isBlockedUploadRoot(state.currentPath));
       const hereBtn = $("upSrcHereBtn");
       hereBtn.classList.toggle("hidden", !canHere);
@@ -7218,21 +7617,10 @@
       closeUploadSourceModal();
       openUploadTargetModal("upload");
     });
-    $("upSrcQQBtn").addEventListener("click", () => {
-      $("upSrcWechatGuide").classList.add("hidden");
-      $("upSrcQQGuide").classList.toggle("hidden");
-    });
-    $("upSrcWechatBtn").addEventListener("click", () => {
-      $("upSrcQQGuide").classList.add("hidden");
-      $("upSrcWechatGuide").classList.toggle("hidden");
-    });
-    $("upSrcOpenQQDirBtn").addEventListener("click", () => {
+    $("upSrcOpenQQDirBtn").addEventListener("click", (e) => {
+      e.preventDefault();
       closeUploadSourceModal();
       openDir("cloud://QQ接收文件");
-    });
-    $("upSrcWechatPickBtn").addEventListener("click", () => {
-      closeUploadSourceModal();
-      openUploadTargetModal("upload");
     });
     $("closeUploadTargetBtn").addEventListener("click", closeUploadTargetModal);
     $("uploadTargetMask").addEventListener("click", (e) => {
@@ -7446,10 +7834,10 @@
       }
     }
 
-    $("fileInput").addEventListener("change", async () => {
-      const files = Array.from($("fileInput").files || []);
+    async function uploadSelectedFiles(rawFiles, explicitTargetDir = "") {
+      const files = Array.from(rawFiles || []).filter((f) => f && f.size >= 0);
       if (!files.length) return;
-      const targetDir = state.pendingUploadDir || state.uploadDir || "";
+      const targetDir = explicitTargetDir || state.pendingUploadDir || state.uploadDir || "";
       const targetLabel = targetDir ? (targetDir.replace(/[\\\/]+$/, "").split(/[\\\/]/).pop() || targetDir) : "手机上传";
       const tryDirect = _canDirectTransfer(targetDir);
       const hasLargeFile = files.some((f) => (f.size || 0) > DRIVE_CHUNK_THRESHOLD);
@@ -7535,7 +7923,59 @@
         } catch (_) {}
       }
       runUpload("", false);
+    }
+
+    $("fileInput").addEventListener("change", async () => {
+      const files = Array.from($("fileInput").files || []);
+      await uploadSelectedFiles(files);
     });
+
+    // 全窗口拖放即传（文件页默认传当前目录，其余页面传默认上传目录/云盘）
+    (() => {
+      let dragDepth = 0;
+      const overlay = $("driveDropOverlay");
+      const subEl = $("driveDropSub");
+      const hasFiles = (e) => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files"));
+      const canDrop = () => !$("appView").classList.contains("hidden");
+      const resolveDropTarget = () => {
+        if (state.activeTab === "files" && state.currentPath && !state.isSearchMode && !isBlockedUploadRoot(state.currentPath)) {
+          return state.currentPath;
+        }
+        return state.uploadDir || "cloud://";
+      };
+
+      window.addEventListener("dragenter", (e) => {
+        if (!hasFiles(e) || !canDrop()) return;
+        e.preventDefault();
+        dragDepth += 1;
+        const dir = resolveDropTarget();
+        subEl.textContent = `将直接上传到：${foldPath(dir) || dir}（支持多文件与大文件分片续传）`;
+        overlay.classList.remove("hidden");
+      });
+      window.addEventListener("dragover", (e) => {
+        if (!hasFiles(e) || !canDrop()) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      });
+      window.addEventListener("dragleave", (e) => {
+        if (!dragDepth) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 || e.clientX <= 0 || e.clientY <= 0) {
+          dragDepth = 0;
+          overlay.classList.add("hidden");
+        }
+      });
+      window.addEventListener("drop", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth = 0;
+        overlay.classList.add("hidden");
+        if (!canDrop()) return;
+        const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        if (!files.length) return;
+        uploadSelectedFiles(files, resolveDropTarget());
+      });
+    })();
 
     // ==================== 设置中心（个性化 + 浏览偏好 + QQ/缓存 + 折叠改密） ====================
     function applySiteBranding(name, icon) {
@@ -7787,6 +8227,8 @@
       $("pwdChevron").textContent = "›";
       $("sessionsCollapseWrap").classList.add("hidden");
       $("sessionsChevron").textContent = "›";
+      $("advOpsCollapseWrap").classList.add("hidden");
+      $("advOpsChevron").textContent = "›";
       $("qqTargetForm").classList.add("hidden");
       syncPrefsUI();
       $("settingsBtn").classList.add("active-btn");
@@ -8003,6 +8445,10 @@
     $("togglePwdSectionBtn").addEventListener("click", () => {
       const hidden = $("pwdCollapseWrap").classList.toggle("hidden");
       $("pwdChevron").textContent = hidden ? "›" : "⌄";
+    });
+    $("toggleAdvOpsBtn").addEventListener("click", () => {
+      const hidden = $("advOpsCollapseWrap").classList.toggle("hidden");
+      $("advOpsChevron").textContent = hidden ? "›" : "⌄";
     });
     $("tailscaleOnlyBtn").addEventListener("click", async () => {
       const nextVal = !Boolean(state.tailscaleOnly);

@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -33,6 +34,11 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from PIL import Image, ImageDraw, ImageOps
 from pydantic import BaseModel
+
+try:
+    import numpy as np
+except Exception:
+    np = None
 
 try:
     import psutil
@@ -55,9 +61,9 @@ MAX_CHUNK_SIZE = 16 * 1024 * 1024
 MAX_TOTAL_CHUNKS = 2048
 UPLOAD_DIR = Path.home() / "Downloads" / "PCMobileDriveUploads"
 
-SW_JS_BYTES = r"""const SHELL_CACHE = 'pcmd-shell-v1';
+SW_JS_BYTES = r"""const SHELL_CACHE = 'pcmd-shell-v2';
 const THUMB_CACHE = 'pcmd-thumbs-v1';
-const MAX_THUMBS = 220;
+const MAX_THUMBS = 600;
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -1240,6 +1246,35 @@ def _build_thumbnail_sync(file_path: Path, width: int) -> Path:
     return cached
 
 
+def _extract_xmp_create_date(im: Image.Image) -> str:
+    try:
+        xmp_raw = im.info.get("xmp") or im.info.get("XML:com.adobe.xmp") or b""
+        if isinstance(xmp_raw, str):
+            xmp_raw = xmp_raw.encode("utf-8", errors="ignore")
+        if not xmp_raw and hasattr(im, "applist"):
+            for seg, payload in getattr(im, "applist", []) or []:
+                if seg == "APP1" and isinstance(payload, (bytes, bytearray)) and b"http://ns.adobe.com/xap/1.0/" in payload[:64]:
+                    xmp_raw = bytes(payload)
+                    break
+        if xmp_raw:
+            for pat in (
+                rb'exif:DateTimeOriginal=["\'](\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+                rb'<exif:DateTimeOriginal>(\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+                rb'xmp:CreateDate=["\'](\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+                rb'<xmp:CreateDate>(\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+            ):
+                m = re.search(pat, xmp_raw)
+                if m:
+                    return m.group(1).decode("ascii", errors="ignore").replace("T", " ").replace("-", ":")
+    except Exception:
+        pass
+    return ""
+
+
+def _clean_exif_str(val: Any) -> str:
+    return str(val or "").replace("\x00", "").strip()
+
+
 def _extract_exif_meta(im: Image.Image) -> dict[str, Any]:
     out: dict[str, Any] = {}
     try:
@@ -1252,25 +1287,35 @@ def _extract_exif_meta(im: Image.Image) -> dict[str, Any]:
         out["width"] = w
         out["height"] = h
 
-        make = str(exif.get(271) or "").strip()
-        model = str(exif.get(272) or "").strip()
+        make = _clean_exif_str(exif.get(271))
+        model = _clean_exif_str(exif.get(272))
         if make and model:
             out["camera"] = model if make.lower() in model.lower() else f"{make} {model}"
         elif model or make:
             out["camera"] = model or make
 
-        dt = str(exif.get(306) or "").strip()
+        dt_mod = _clean_exif_str(exif.get(306))
         ifd = None
         try:
             ifd = exif.get_ifd(0x8769)
         except Exception:
             ifd = None
-        dto = str((ifd.get(36867) if ifd else None) or exif.get(36867) or dt).strip()
+        exif_dto = _clean_exif_str(
+            (ifd.get(36867) if ifd else None)
+            or (ifd.get(36868) if ifd else None)
+            or exif.get(36867)
+        )
+        xmp_dt = _extract_xmp_create_date(im)
+        # If an editor overwrote EXIF DateTimeOriginal with save time while XMP CreateDate kept earlier shutter time, prefer the earlier one
+        if exif_dto and xmp_dt and xmp_dt[:19] < exif_dto[:19] and xmp_dt[:4] >= "2000":
+            dto = xmp_dt
+        else:
+            dto = exif_dto or xmp_dt or dt_mod
         if dto:
             out["taken_at"] = dto
 
         if ifd:
-            lens = str(ifd.get(42036) or "").strip()
+            lens = _clean_exif_str(ifd.get(42036))
             if lens:
                 out["lens"] = lens
             fl = ifd.get(37386)
@@ -1480,9 +1525,96 @@ def _content_disposition(filename: str, as_attachment: bool) -> str:
     return f'{disp}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_quoted}'
 
 
+_PREWARM_STOP = threading.Event()
+
+
+def _bg_prewarm_vfp2_worker() -> None:
+    if np is None:
+        return
+    if _PREWARM_STOP.wait(4.0):
+        return
+    try:
+        _vfp2_load_disk_cache()
+        cand_dirs: list[Path] = []
+        seen_d: set[str] = set()
+        for raw_d in (
+            str(CONFIG.get("gallery_match_dir") or ""),
+            str(CONFIG.get("gallery_exif_root") or ""),
+            str(Path.home() / "Pictures" / "RAW"),
+            str(Path.home() / "Pictures"),
+        ):
+            if not raw_d:
+                continue
+            p = Path(raw_d)
+            if p.is_dir():
+                pk = str(p.resolve()).lower()
+                if pk not in seen_d and p.resolve() != BASE_DIR.resolve():
+                    seen_d.add(pk)
+                    cand_dirs.append(p)
+        if not cand_dirs:
+            return
+        exif_exts = RAW_IMAGE_EXTS | {".jpg", ".jpeg"}
+        app_res = BASE_DIR.resolve()
+        primary_pool: list[tuple[dict[str, Any], bytes, int, int, dict[str, str]]] = []
+        primary_root = cand_dirs[0].resolve()
+        for di, root_p in enumerate(cand_dirs[:2]):
+            root_res = root_p.resolve()
+            files_to_check: list[dict[str, Any]] = []
+            for root_s, dirs, files in os.walk(root_res):
+                if _PREWARM_STOP.is_set():
+                    return
+                dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d.lower() not in SKIP_LIST_NAMES]
+                rp = Path(root_s)
+                try:
+                    if rp.resolve() == app_res:
+                        dirs[:] = []
+                        continue
+                except OSError:
+                    continue
+                for fn in sorted(files):
+                    if fn.startswith("."):
+                        continue
+                    fp = rp / fn
+                    if fp.suffix.lower() not in exif_exts:
+                        continue
+                    try:
+                        st = fp.stat()
+                    except OSError:
+                        continue
+                    if st.st_size <= 0:
+                        continue
+                    files_to_check.append({
+                        "fp": fp,
+                        "path_key": str(fp).lower(),
+                        "st": st,
+                        "name": fn,
+                        "rel": fn,
+                        "size": int(st.st_size),
+                        "mtime": int(st.st_mtime),
+                    })
+                    if len(files_to_check) >= 20000:
+                        break
+                if len(files_to_check) >= 20000:
+                    break
+            for rec in files_to_check:
+                if _PREWARM_STOP.is_set():
+                    return
+                rgb_b, w96, h96, ex_s = _compute_local_vfp2_and_exif(rec["fp"], rec["st"])
+                if di == 0 and rgb_b is not None and w96 >= 12 and h96 >= 12 and _has_real_exif_dict(ex_s):
+                    primary_pool.append((rec, rgb_b, w96, h96, ex_s))
+            _vfp2_save_disk_cache()
+        if primary_pool and not _PREWARM_STOP.is_set():
+            _vfp2_get_or_build_group_index(str(primary_root), primary_pool)
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    _PREWARM_STOP.clear()
+    threading.Thread(target=_bg_prewarm_vfp2_worker, name="vfp2-prewarm", daemon=True).start()
     yield
+    _PREWARM_STOP.set()
     global _http_session
     if _http_session is not None and not _http_session.closed:
         await _http_session.close()
@@ -2059,7 +2191,8 @@ async def api_gallery_thumb(
     pcfileweb_session: str | None = Cookie(default=None),
 ) -> Response:
     _require_auth(pcfileweb_session)
-    w_clamped = max(120, min(int(w or 480), 2048))
+    w_raw = int(w or 480)
+    w_clamped = 180 if w_raw <= 220 else (480 if w_raw <= 680 else (1280 if w_raw <= 1350 else (1800 if w_raw <= 1900 else 2048)))
     v_clean = (v or "").strip()[:64]
     cc = "private, max-age=604800, immutable" if v_clean else "private, max-age=86400"
     cached_file: Path | None = None
@@ -2245,6 +2378,18 @@ async def api_gallery_move(
     return res
 
 
+@app.post("/api/gallery/rename-album")
+async def api_gallery_rename_album(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    res = await _cloud_json("POST", "/api/gallery/rename-album", json_body=body if isinstance(body, dict) else {})
+    _invalidate_local_gallery_cache()
+    return res
+
+
 @app.post("/api/gallery/meta")
 async def api_gallery_meta(
     request: Request,
@@ -2272,26 +2417,28 @@ async def api_gallery_auto_match_exif(
 
 def _normalize_gallery_exif_dict(raw_meta: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
-    cam = str(raw_meta.get("camera") or raw_meta.get("model") or "").strip()
+    cam = _clean_exif_str(raw_meta.get("camera") or raw_meta.get("model"))
     cam = re.sub(r"^(NIKON CORPORATION)\s+(NIKON\b)", r"\2", cam, flags=re.I)
     cam = re.sub(r"^(SONY)\s+(SONY\b|ILCE|DSC)", r"\2", cam, flags=re.I)
     if cam:
         out["model"] = cam[:80]
     if raw_meta.get("lens"):
-        out["lens"] = str(raw_meta["lens"]).strip()[:80]
+        clean_lens = _clean_exif_str(raw_meta["lens"])
+        if clean_lens:
+            out["lens"] = clean_lens[:80]
     fl = raw_meta.get("focal") or raw_meta.get("focal_length")
     if fl:
-        out["focal"] = str(fl).strip()[:40]
+        out["focal"] = _clean_exif_str(fl)[:40]
     ap = raw_meta.get("fnumber") or raw_meta.get("aperture")
     if ap:
-        out["fnumber"] = str(ap).strip()[:40]
+        out["fnumber"] = _clean_exif_str(ap)[:40]
     sh = raw_meta.get("exposure") or raw_meta.get("shutter")
     if sh:
-        out["exposure"] = str(sh).strip()[:40]
+        out["exposure"] = _clean_exif_str(sh)[:40]
     if raw_meta.get("iso"):
-        out["iso"] = str(raw_meta["iso"]).strip()[:40]
-    dt_raw = str(raw_meta.get("taken_at") or "").strip()
-    m_dt = re.match(r"(\d{4})[:.\-/](\d{2})[:.\-/](\d{2})(?:\s+(\d{2}):(\d{2}))?", dt_raw)
+        out["iso"] = _clean_exif_str(raw_meta["iso"])[:40]
+    dt_raw = _clean_exif_str(raw_meta.get("taken_at"))
+    m_dt = re.match(r"(\d{4})[:.\-/](\d{2})[:.\-/](\d{2})(?:[T\s]+(\d{2}):(\d{2}))?", dt_raw)
     if m_dt:
         out["taken_at"] = f"{m_dt.group(1)}.{m_dt.group(2)}.{m_dt.group(3)}"
         if m_dt.group(4) and m_dt.group(5):
@@ -2317,16 +2464,25 @@ def _stem_lookup_keys(stem: str) -> list[str]:
     if not s:
         return []
     keys = [s]
+    # Strip trailing copy numbers like " (1)", "(1)", " - copy"
+    no_paren = re.sub(r"\s*\(\d+\)\s*$", "", s).strip()
+    if no_paren and no_paren not in keys:
+        keys.append(no_paren)
     # Handle common Photoshop export variants: _DSC34021 -> _DSC3402, _DSC3402_ps / _DSC3402-edit -> _DSC3402
-    cleaned = re.sub(r"[\s_\-]*(?:ps|edit|edited|final|copy|export|v\d+|修图|精修)$", "", s, flags=re.I)
+    base_s = no_paren or s
+    cleaned = re.sub(r"[\s_\-]*(?:ps|edit|edited|final|copy|export|v\d+|修图|精修)$", "", base_s, flags=re.I)
     if cleaned and cleaned not in keys:
         keys.append(cleaned)
-    m_dsc = re.match(r"^(_?(?:dsc|img|pxl|r|z)_?\d{4})\d$", s)
+    m_dsc = re.match(r"^(_?(?:dsc|img|pxl|r|z)_?\d{4})\d$", base_s)
     if m_dsc and m_dsc.group(1) not in keys:
         keys.append(m_dsc.group(1))
-    m_num = re.match(r"^([a-z_]*\d{4,5})[_\-\s].+$", s)
+    m_num = re.match(r"^([a-z_]*\d{4,5})[_\-\s(].+$", base_s)
     if m_num and m_num.group(1) not in keys:
         keys.append(m_num.group(1))
+    # Extract embedded camera filename token (e.g. "修图__DSC4007" or "20260722_DSC_0347")
+    m_emb = re.search(r"(_?dsc_?\d{4,5}|(?:img|pxl)_?\d{4,5})", base_s)
+    if m_emb and m_emb.group(1) not in keys:
+        keys.append(m_emb.group(1))
     return keys
 
 
@@ -2475,22 +2631,36 @@ async def api_gallery_pc_sync_config(pcfileweb_session: str | None = Cookie(defa
             if cand.is_dir():
                 def_exif = str(cand)
                 break
+    recent_match_dirs = CONFIG.get("gallery_match_recent") if isinstance(CONFIG.get("gallery_match_recent"), list) else []
+    match_dir = str(CONFIG.get("gallery_match_dir") or def_exif or "")
     quick_cands: list[str] = []
     for cand in (
         def_src,
+        str(Path.home() / "Pictures" / "Export"),
+        str(Path.home() / "Pictures"),
         str(Path.home() / "Pictures"),
         str(Path.home() / "Desktop"),
     ):
         if cand and Path(cand).is_dir() and cand not in quick_cands:
             quick_cands.append(cand)
+    match_cands: list[str] = []
+    for cand in (
+        [match_dir]
+        + [str(x) for x in recent_match_dirs if isinstance(x, str)]
+        + [def_exif, str(Path.home() / "Pictures" / "RAW"), str(Path.home() / "Pictures"), str(Path.home() / "Pictures")]
+    ):
+        if cand and Path(cand).is_dir() and cand not in match_cands:
+            match_cands.append(cand)
     return {
         "ok": True,
         "pc_online": True,
         "source_dir": def_src,
         "exif_root": def_exif,
+        "match_dir": match_dir,
         "album": str(CONFIG.get("gallery_sync_album") or ""),
         "auto_subalbum": bool(CONFIG.get("gallery_sync_auto_subalbum")),
         "suggestions": quick_cands[:6],
+        "match_suggestions": match_cands[:6],
     }
 
 
@@ -2673,29 +2843,1487 @@ async def api_gallery_pc_find_original(
     pcfileweb_session: str | None = Cookie(default=None),
 ) -> dict[str, Any]:
     _require_auth(pcfileweb_session)
-    raw_root = (root or str(CONFIG.get("gallery_exif_root") or "")).strip()
-    root_dir: Path | None = None
-    if raw_root:
+    roots: list[Path] = []
+    seen_r: set[str] = set()
+    raw_root = (root or "").strip()
+    cand_strs: list[str] = [raw_root] if raw_root else (
+        [str(CONFIG.get("gallery_match_dir") or "")]
+        + [str(x) for x in (CONFIG.get("gallery_match_recent") or []) if isinstance(x, str)]
+        + [str(CONFIG.get("gallery_exif_root") or ""), str(Path.home() / "Pictures" / "RAW"), str(Path.home() / "Pictures"), str(Path.home() / "Pictures")]
+    )
+    app_res = BASE_DIR.resolve()
+    for cs in cand_strs:
+        if not cs:
+            continue
         try:
-            cand = _resolve_existing_path(raw_root)
-            if cand.is_dir() and cand.resolve() != BASE_DIR.resolve():
-                root_dir = cand
+            cand = _resolve_existing_path(cs)
+            if cand.is_dir() and cand.resolve() != app_res:
+                rk = str(cand.resolve()).lower()
+                if rk not in seen_r:
+                    seen_r.add(rk)
+                    roots.append(cand)
         except HTTPException:
-            root_dir = None
-    if root_dir is None:
-        for cand in (Path.home() / "Pictures",):
-            if cand.is_dir():
-                root_dir = cand
-                break
-    if root_dir is None:
+            continue
+    if not roots:
         return {"ok": True, "pc_online": True, "root": "", "matches": []}
-    matches = await asyncio.to_thread(_find_pc_originals_sync, root_dir, name, size)
+
+    def _find_multi() -> list[dict[str, Any]]:
+        merged: dict[str, dict[str, Any]] = {}
+        for rdir in roots[:4]:
+            for m in _find_pc_originals_sync(rdir, name, size):
+                pk = str(m.get("path") or "").lower()
+                prev = merged.get(pk)
+                if prev is None or int(m.get("score") or 0) > int(prev.get("score") or 0):
+                    merged[pk] = m
+        ranked = sorted(merged.values(), key=lambda x: (-int(x.get("score") or 0), not bool(x.get("is_raw")), int(x.get("mtime") or 0)))
+        return ranked[:8]
+
+    matches = await asyncio.to_thread(_find_multi)
     return {
         "ok": True,
         "pc_online": True,
-        "root": str(root_dir),
+        "root": " + ".join(str(r) for r in roots[:3]),
         "matches": matches,
     }
+
+
+# ---- Read-Only SD Card / External Drive Incremental RAW Archiver ----
+_SD_ARCHIVE_LOCK = threading.Lock()
+_SD_ARCHIVE_JOB: dict[str, Any] = {
+    "running": False,
+    "status": "idle",
+    "source_dir": "",
+    "dest_dir": "",
+    "total": 0,
+    "done": 0,
+    "copied": 0,
+    "skipped": 0,
+    "failed": 0,
+    "bytes_total": 0,
+    "bytes_done": 0,
+    "cur_file": "",
+    "error": "",
+    "abort": False,
+}
+
+
+def _detect_sd_camera_sources() -> list[dict[str, str]]:
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for letter in "EFGHIJKLMNOPQRSTUVWXYZ":
+        drv = Path(f"{letter}:\\")
+        if not drv.exists():
+            continue
+        dcim = drv / "DCIM"
+        if dcim.is_dir():
+            tag = "相机 SD 卡"
+            if (drv / "NIKON").is_dir() or (drv / "NIKON001.DSC").is_file():
+                tag = "Nikon 相机 SD 卡"
+            elif (drv / "PRIVATE" / "SONY").is_dir():
+                tag = "Sony 相机 SD 卡"
+            elif (drv / "MISC").is_dir():
+                tag = "相机存储卡"
+            p_s = str(dcim)
+            if p_s.lower() not in seen:
+                seen.add(p_s.lower())
+                found.append({"path": p_s, "label": f"{letter}:\\DCIM ({tag})"})
+        else:
+            # Check top-level subdirs containing Nikon/Sony/Canon camera folders (e.g. I:\1\114NZ502)
+            try:
+                for sub in sorted(drv.iterdir()):
+                    if not sub.is_dir() or sub.name.lower() in SKIP_LIST_NAMES:
+                        continue
+                    has_cam = False
+                    try:
+                        for child in sub.iterdir():
+                            if child.is_dir() and re.search(r"(?:nz50|nikon|canon|msdcf|fuji|olympus|panasonic|\d{3}[a-z]{3,})", child.name, re.I):
+                                has_cam = True
+                                break
+                    except OSError:
+                        pass
+                    if has_cam:
+                        p_s = str(sub)
+                        if p_s.lower() not in seen:
+                            seen.add(p_s.lower())
+                            found.append({"path": p_s, "label": f"{p_s} (外接摄影归档)"})
+            except OSError:
+                pass
+    return found
+
+
+def _scan_sd_archive_sync(source_dir: Path, dest_dir: Path, include_jpg: bool = False) -> dict[str, Any]:
+    exts = set(RAW_IMAGE_EXTS) | ({".jpg", ".jpeg"} if include_jpg else set())
+    app_res = BASE_DIR.resolve()
+    dest_name_size: set[tuple[str, int]] = set()
+    dest_names: set[str] = set()
+    if dest_dir.is_dir():
+        for root_s, dirs, files in os.walk(dest_dir.resolve()):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in SKIP_LIST_NAMES]
+            for fn in files:
+                fp = Path(root_s) / fn
+                if fp.suffix.lower() not in exts:
+                    continue
+                fl = fn.lower()
+                dest_names.add(fl)
+                try:
+                    dest_name_size.add((fl, int(fp.stat().st_size)))
+                except OSError:
+                    pass
+
+    src_res = source_dir.resolve()
+    total_src = 0
+    existing_cnt = 0
+    new_items: list[dict[str, Any]] = []
+    by_folder: dict[str, dict[str, Any]] = {}
+
+    for root_s, dirs, files in os.walk(src_res):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d.lower() not in SKIP_LIST_NAMES]
+        rp = Path(root_s)
+        try:
+            if rp.resolve() == app_res:
+                dirs[:] = []
+                continue
+        except OSError:
+            continue
+        try:
+            rel_dir = str(rp.resolve().relative_to(src_res)).replace("\\", "/")
+        except Exception:
+            rel_dir = ""
+        grp_name = rel_dir if rel_dir not in ("", ".") else src_res.name
+        for fn in sorted(files):
+            if fn.startswith("."):
+                continue
+            fp = rp / fn
+            ext = fp.suffix.lower()
+            if ext not in exts:
+                continue
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            if st.st_size <= 0:
+                continue
+            total_src += 1
+            fl = fn.lower()
+            sz = int(st.st_size)
+            mt = int(st.st_mtime)
+            if (fl, sz) in dest_name_size:
+                existing_cnt += 1
+                continue
+            dt_s = datetime.fromtimestamp(mt).strftime("%Y.%m.%d")
+            item = {
+                "path": str(fp),
+                "name": fn,
+                "folder": grp_name,
+                "size": sz,
+                "mtime": mt,
+                "date": dt_s,
+                "is_raw": ext in RAW_IMAGE_EXTS,
+                "name_conflict": fl in dest_names,
+            }
+            new_items.append(item)
+            g = by_folder.setdefault(grp_name, {"folder": grp_name, "count": 0, "bytes": 0, "min_date": dt_s, "max_date": dt_s})
+            g["count"] += 1
+            g["bytes"] += sz
+            if dt_s < g["min_date"]:
+                g["min_date"] = dt_s
+            if dt_s > g["max_date"]:
+                g["max_date"] = dt_s
+
+    folder_list = sorted(by_folder.values(), key=lambda x: (-int(x["max_date"].replace(".", "")), x["folder"]))
+    return {
+        "ok": True,
+        "source_dir": str(src_res),
+        "dest_dir": str(dest_dir),
+        "total_source": total_src,
+        "existing_count": existing_cnt,
+        "new_count": len(new_items),
+        "new_bytes": sum(x["size"] for x in new_items),
+        "by_folder": folder_list,
+        "sample_new": new_items[:12],
+        "_all_new": new_items,
+    }
+
+
+def _sd_archive_copy_worker(items: list[dict[str, Any]], dest_dir: Path) -> None:
+    newly_copied: list[Path] = []
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for it in items:
+            with _SD_ARCHIVE_LOCK:
+                if _SD_ARCHIVE_JOB.get("abort"):
+                    _SD_ARCHIVE_JOB["status"] = "aborted"
+                    break
+                _SD_ARCHIVE_JOB["cur_file"] = it["name"]
+            src_p = Path(it["path"])
+            if not src_p.is_file():
+                with _SD_ARCHIVE_LOCK:
+                    _SD_ARCHIVE_JOB["done"] += 1
+                    _SD_ARCHIVE_JOB["failed"] += 1
+                continue
+            dst_p = dest_dir / it["name"]
+            if dst_p.exists():
+                try:
+                    if dst_p.stat().st_size == it["size"]:
+                        with _SD_ARCHIVE_LOCK:
+                            _SD_ARCHIVE_JOB["done"] += 1
+                            _SD_ARCHIVE_JOB["skipped"] += 1
+                            _SD_ARCHIVE_JOB["bytes_done"] += it["size"]
+                        continue
+                except OSError:
+                    pass
+                # Collision with different size -> never overwrite! Pick safe suffix
+                stem, suf = dst_p.stem, dst_p.suffix
+                idx = 1
+                while (dest_dir / f"{stem}_sd{idx}{suf}").exists():
+                    idx += 1
+                dst_p = dest_dir / f"{stem}_sd{idx}{suf}"
+            tmp_p = dst_p.with_suffix(dst_p.suffix + ".archtmp")
+            try:
+                shutil.copy2(str(src_p), str(tmp_p))
+                os.replace(str(tmp_p), str(dst_p))
+                newly_copied.append(dst_p)
+                with _SD_ARCHIVE_LOCK:
+                    _SD_ARCHIVE_JOB["done"] += 1
+                    _SD_ARCHIVE_JOB["copied"] += 1
+                    _SD_ARCHIVE_JOB["bytes_done"] += it["size"]
+            except Exception:
+                try:
+                    if tmp_p.exists():
+                        tmp_p.unlink()
+                except OSError:
+                    pass
+                with _SD_ARCHIVE_LOCK:
+                    _SD_ARCHIVE_JOB["done"] += 1
+                    _SD_ARCHIVE_JOB["failed"] += 1
+        with _SD_ARCHIVE_LOCK:
+            if _SD_ARCHIVE_JOB["status"] == "running":
+                _SD_ARCHIVE_JOB["status"] = "done"
+            _SD_ARCHIVE_JOB["cur_file"] = ""
+            _SD_ARCHIVE_JOB["running"] = False
+        # Incrementally warm V3 cache for newly archived RAWs so they are immediately searchable!
+        if newly_copied and np is not None:
+            _vfp2_load_disk_cache()
+            for cp in newly_copied:
+                try:
+                    _compute_local_vfp2_and_exif(cp, cp.stat())
+                except Exception:
+                    pass
+            _vfp2_save_disk_cache()
+    except Exception as exc:
+        with _SD_ARCHIVE_LOCK:
+            _SD_ARCHIVE_JOB["status"] = "error"
+            _SD_ARCHIVE_JOB["error"] = str(exc)
+            _SD_ARCHIVE_JOB["running"] = False
+
+
+@app.get("/api/pc-gallery-sync/sd-scan")
+async def api_sd_archive_scan(
+    source: str = Query(""),
+    dest: str = Query(""),
+    include_jpg: bool = Query(False),
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    sources = await asyncio.to_thread(_detect_sd_camera_sources)
+    raw_src = (source or "").strip()
+    if not raw_src and sources:
+        raw_src = sources[0]["path"]
+    raw_dest = (dest or str(CONFIG.get("gallery_archive_dest") or CONFIG.get("gallery_match_dir") or str(Path.home() / "Pictures" / "RAW"))).strip()
+    if not raw_src:
+        return {
+            "ok": True,
+            "pc_online": True,
+            "sources": sources,
+            "source_dir": "",
+            "dest_dir": raw_dest,
+            "total_source": 0,
+            "existing_count": 0,
+            "new_count": 0,
+            "new_bytes": 0,
+            "by_folder": [],
+            "sample_new": [],
+        }
+    src_p = _resolve_existing_path(raw_src)
+    if not src_p.is_dir():
+        raise HTTPException(status_code=400, detail="源路径不是文件夹")
+    if src_p.resolve() == BASE_DIR.resolve():
+        raise HTTPException(status_code=403, detail="禁止扫描网盘程序目录")
+    dst_p = Path(raw_dest)
+    res = await asyncio.to_thread(_scan_sd_archive_sync, src_p, dst_p, include_jpg)
+    res.pop("_all_new", None)
+    res["pc_online"] = True
+    res["sources"] = sources
+    return res
+
+
+@app.post("/api/pc-gallery-sync/sd-copy")
+async def api_sd_archive_copy(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="无效请求")
+    with _SD_ARCHIVE_LOCK:
+        if _SD_ARCHIVE_JOB.get("running"):
+            raise HTTPException(status_code=409, detail="当前已有归档任务正在进行")
+    raw_src = str(body.get("source_dir") or "").strip()
+    raw_dest = str(body.get("dest_dir") or "").strip()
+    if not raw_src or not raw_dest:
+        raise HTTPException(status_code=400, detail="请指定源目录和归档目标目录")
+    src_p = _resolve_existing_path(raw_src)
+    if not src_p.is_dir():
+        raise HTTPException(status_code=400, detail="源目录不存在")
+    dst_p = Path(raw_dest)
+    if src_p.resolve() == dst_p.resolve() or dst_p.resolve() == BASE_DIR.resolve():
+        raise HTTPException(status_code=400, detail="目标目录不能与源目录或程序目录相同")
+    include_jpg = bool(body.get("include_jpg"))
+    sel_folders = body.get("folders")
+    sel_set = {str(x) for x in sel_folders} if isinstance(sel_folders, list) and sel_folders else None
+
+    scan = await asyncio.to_thread(_scan_sd_archive_sync, src_p, dst_p, include_jpg)
+    items = scan.get("_all_new") or []
+    if sel_set is not None:
+        items = [x for x in items if x["folder"] in sel_set]
+    if not items:
+        return {"ok": True, "started": False, "detail": "没有需要复制的新增原片"}
+
+    CONFIG["gallery_archive_dest"] = str(dst_p)
+    _save_config()
+
+    total_bytes = sum(x["size"] for x in items)
+    with _SD_ARCHIVE_LOCK:
+        _SD_ARCHIVE_JOB.update({
+            "running": True,
+            "status": "running",
+            "source_dir": str(src_p),
+            "dest_dir": str(dst_p),
+            "total": len(items),
+            "done": 0,
+            "copied": 0,
+            "skipped": 0,
+            "failed": 0,
+            "bytes_total": total_bytes,
+            "bytes_done": 0,
+            "cur_file": "",
+            "error": "",
+            "abort": False,
+        })
+    threading.Thread(target=_sd_archive_copy_worker, args=(items, dst_p), name="sd-archive-copy", daemon=True).start()
+    return {"ok": True, "started": True, "total": len(items), "bytes_total": total_bytes}
+
+
+@app.get("/api/pc-gallery-sync/sd-status")
+async def api_sd_archive_status(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    with _SD_ARCHIVE_LOCK:
+        return {"ok": True, **dict(_SD_ARCHIVE_JOB)}
+
+
+@app.post("/api/pc-gallery-sync/sd-abort")
+async def api_sd_archive_abort(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    with _SD_ARCHIVE_LOCK:
+        if _SD_ARCHIVE_JOB.get("running"):
+            _SD_ARCHIVE_JOB["abort"] = True
+        return {"ok": True, "running": bool(_SD_ARCHIVE_JOB.get("running"))}
+
+
+_PC_VFP_EXIF_CACHE: dict[tuple[str, int, int], tuple[dict[str, Any] | None, dict[str, str], int, int]] = {}
+_PC_VFP_CACHE_LOCK = threading.Lock()
+_PC_VFP2_CACHE: dict[tuple[str, int, int], tuple[bytes | None, int, int, dict[str, str]]] = {}
+_PC_VFP2_DISK_LOADED = False
+_PC_VFP2_DIRTY = False
+_PC_VFP2_DISK_PATH = THUMB_CACHE_DIR / "pc_vfp_v2.bin"
+_PC_FFT_GROUP_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def _has_real_exif_dict(ex: dict[str, Any] | None) -> bool:
+    if not isinstance(ex, dict):
+        return False
+    return bool(ex.get("model") or ex.get("focal") or ex.get("fnumber") or ex.get("exposure") or ex.get("iso"))
+
+
+def _pil_flat_data(im: Image.Image) -> list[Any]:
+    fn = getattr(im, "get_flattened_data", None)
+    return list(fn()) if callable(fn) else list(im.getdata())
+
+
+def _compute_pil_vfp(im: Image.Image) -> dict[str, Any]:
+    rgb_im = im.convert("RGB")
+    gray = rgb_im.convert("L")
+    gh = _pil_flat_data(gray.resize((9, 8), Image.Resampling.BILINEAR))
+    dh = 0
+    for r in range(8):
+        base = r * 9
+        for c in range(8):
+            dh = (dh << 1) | (1 if gh[base + c] > gh[base + c + 1] else 0)
+    gv = _pil_flat_data(gray.resize((8, 9), Image.Resampling.BILINEAR))
+    dv = 0
+    for r in range(8):
+        row0, row1 = r * 8, (r + 1) * 8
+        for c in range(8):
+            dv = (dv << 1) | (1 if gv[row0 + c] > gv[row1 + c] else 0)
+    small_rgb = _pil_flat_data(rgb_im.resize((4, 4), Image.Resampling.BILINEAR))
+    flat_rgb = [int(ch) for px in small_rgb for ch in px[:3]]
+    return {"dh": f"{dh:016x}", "dv": f"{dv:016x}", "rgb": flat_rgb}
+
+
+def _compute_bytes_vfp(raw_bytes: bytes) -> tuple[dict[str, Any] | None, int, int]:
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            im = ImageOps.exif_transpose(im)
+            w, h = im.size
+            return _compute_pil_vfp(im), w, h
+    except Exception:
+        return None, 0, 0
+
+
+def _compute_local_vfp_and_exif(fp: Path, st) -> tuple[dict[str, Any] | None, dict[str, str], int, int]:
+    ck = (str(fp), int(st.st_mtime_ns), int(st.st_size))
+    with _PC_VFP_CACHE_LOCK:
+        hit = _PC_VFP_EXIF_CACHE.get(ck)
+        if hit is not None:
+            return hit
+
+    ex: dict[str, str] = {}
+    vfp: dict[str, Any] | None = None
+    w = h = 0
+    ext = fp.suffix.lower()
+    try:
+        if ext in RAW_IMAGE_EXTS:
+            raw_m, _, _ = _parse_raw_tiff_meta_and_preview_loc(fp)
+            ex = _normalize_gallery_exif_dict(raw_m)
+            if _has_real_exif_dict(ex):
+                jpg_bytes, raw_ori = _read_raw_embedded_jpeg(fp)
+                if jpg_bytes:
+                    with Image.open(io.BytesIO(jpg_bytes)) as im:
+                        try:
+                            im.draft("RGB", (128, 128))
+                        except Exception:
+                            pass
+                        j_ex = im.getexif()
+                        j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+                        if j_ori != 1:
+                            im = ImageOps.exif_transpose(im)
+                        elif raw_ori != 1:
+                            im = _apply_pil_orientation(im, raw_ori)
+                        w, h = im.size
+                        vfp = _compute_pil_vfp(im)
+        else:
+            with Image.open(fp) as im:
+                meta = _extract_exif_meta(im)
+                ex = _normalize_gallery_exif_dict(meta)
+                if _has_real_exif_dict(ex):
+                    try:
+                        if (im.format or "").upper() == "JPEG":
+                            im.draft("RGB", (128, 128))
+                    except Exception:
+                        pass
+                    im = ImageOps.exif_transpose(im)
+                    w, h = im.size
+                    vfp = _compute_pil_vfp(im)
+    except Exception:
+        pass
+
+    res = (vfp, ex, w, h)
+    with _PC_VFP_CACHE_LOCK:
+        if len(_PC_VFP_EXIF_CACHE) > 2500:
+            _PC_VFP_EXIF_CACHE.clear()
+        _PC_VFP_EXIF_CACHE[ck] = res
+    return res
+
+
+def _pc_vfp_similarity(
+    v1: dict[str, Any] | None,
+    v2: dict[str, Any] | None,
+    name1: str = "",
+    name2: str = "",
+    w1: int = 0,
+    h1: int = 0,
+    w2: int = 0,
+    h2: int = 0,
+) -> int:
+    if not v1 or not v2:
+        return 0
+    try:
+        dh_dist = (int(v1["dh"], 16) ^ int(v2["dh"], 16)).bit_count()
+        dv_dist = (int(v1["dv"], 16) ^ int(v2["dv"], 16)).bit_count()
+        struct_sim = (128.0 - dh_dist - dv_dist) / 128.0
+        rgb1 = v1.get("rgb") or []
+        rgb2 = v2.get("rgb") or []
+        if len(rgb1) == 48 and len(rgb2) == 48:
+            color_sim = 1.0 - (sum(abs(a - b) for a, b in zip(rgb1, rgb2)) / (48.0 * 255.0))
+        else:
+            color_sim = struct_sim
+        score = struct_sim * 0.68 + color_sim * 0.32
+        if w1 > 0 and h1 > 0 and w2 > 0 and h2 > 0:
+            r1 = w1 / h1
+            r2 = w2 / h2
+            if (r1 > 1.1 and r2 < 0.9) or (r1 < 0.9 and r2 > 1.1):
+                score -= 0.12
+        k1 = set(_stem_lookup_keys(Path(name1 or "").stem))
+        k2 = set(_stem_lookup_keys(Path(name2 or "").stem))
+        if k1 and k2 and (k1 & k2):
+            score += 0.16
+        return max(0, min(100, int(round(score * 100))))
+    except Exception:
+        return 0
+
+
+# ---- V3 Full-Coverage Multi-Scale Crop & Sky-Replacement Resilient Visual Matcher (NumPy) ----
+
+def _vfp2_load_disk_cache() -> None:
+    global _PC_VFP2_DISK_LOADED
+    with _PC_VFP_CACHE_LOCK:
+        if _PC_VFP2_DISK_LOADED:
+            return
+        _PC_VFP2_DISK_LOADED = True
+    p = _PC_VFP2_DISK_PATH
+    if not p.is_file():
+        return
+    loaded: dict[tuple[str, int, int], tuple[bytes | None, int, int, dict[str, str]]] = {}
+    try:
+        raw = p.read_bytes()
+        if len(raw) < 8 or raw[:8] != b"PCVFP2\x00\x01":
+            return
+        pos = 8
+        n = len(raw)
+        while pos + 8 <= n and len(loaded) < 25000:
+            mlen = struct.unpack_from("<I", raw, pos)[0]
+            pos += 4
+            if pos + mlen + 4 > n:
+                break
+            meta = json.loads(raw[pos : pos + mlen].decode("utf-8"))
+            pos += mlen
+            rlen = struct.unpack_from("<I", raw, pos)[0]
+            pos += 4
+            if pos + rlen > n:
+                break
+            rgb_b = raw[pos : pos + rlen] if rlen > 0 else None
+            pos += rlen
+            ck = (str(meta["k"]), int(meta["m"]), int(meta["s"]))
+            w96 = int(meta.get("w") or 0)
+            h96 = int(meta.get("h") or 0)
+            ex = meta.get("ex") if isinstance(meta.get("ex"), dict) else {}
+            if rgb_b is not None and len(rgb_b) != w96 * h96 * 3:
+                rgb_b = None
+            loaded[ck] = (rgb_b, w96, h96, ex)
+    except Exception:
+        return
+    if loaded:
+        with _PC_VFP_CACHE_LOCK:
+            for ck, val in loaded.items():
+                _PC_VFP2_CACHE.setdefault(ck, val)
+
+
+def _vfp2_save_disk_cache() -> None:
+    global _PC_VFP2_DIRTY
+    with _PC_VFP_CACHE_LOCK:
+        if not _PC_VFP2_DIRTY:
+            return
+        items = list(_PC_VFP2_CACHE.items())[-25000:]
+        _PC_VFP2_DIRTY = False
+    try:
+        THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        buf = bytearray(b"PCVFP2\x00\x01")
+        for (k, m, s), (rgb_b, w96, h96, ex) in items:
+            mb = json.dumps({"k": k, "m": m, "s": s, "w": w96, "h": h96, "ex": ex}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            buf.extend(struct.pack("<I", len(mb)))
+            buf.extend(mb)
+            rb = rgb_b or b""
+            buf.extend(struct.pack("<I", len(rb)))
+            if rb:
+                buf.extend(rb)
+        tmp = _PC_VFP2_DISK_PATH.with_suffix(".tmp")
+        tmp.write_bytes(bytes(buf))
+        os.replace(tmp, _PC_VFP2_DISK_PATH)
+    except Exception:
+        pass
+
+
+def _extract_rgb96_pil(im: Image.Image) -> tuple[bytes, int, int]:
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    sc = 96.0 / max(w, h, 1)
+    fw = max(12, int(round(w * sc)))
+    fh = max(12, int(round(h * sc)))
+    small = rgb.resize((fw, fh), Image.Resampling.BILINEAR)
+    return small.tobytes(), fw, fh
+
+
+def _compute_local_vfp2_and_exif(fp: Path, st) -> tuple[bytes | None, int, int, dict[str, str]]:
+    global _PC_VFP2_DIRTY
+    ck = (str(fp), int(st.st_mtime_ns), int(st.st_size))
+    with _PC_VFP_CACHE_LOCK:
+        hit = _PC_VFP2_CACHE.get(ck)
+        if hit is not None:
+            return hit
+
+    ex: dict[str, str] = {}
+    rgb_b: bytes | None = None
+    w96 = h96 = 0
+    ext = fp.suffix.lower()
+    try:
+        if ext in RAW_IMAGE_EXTS:
+            # Single-pass TIFF header + embedded JPEG extraction (2x faster cold indexing)
+            raw_m, raw_ori, loc = _parse_raw_tiff_meta_and_preview_loc(fp)
+            ex = _normalize_gallery_exif_dict(raw_m)
+            if _has_real_exif_dict(ex):
+                jpg_bytes: bytes | None = None
+                if loc:
+                    off, length = loc
+                    with fp.open("rb") as f:
+                        f.seek(off)
+                        data = f.read(length)
+                    if data[:2] == b"\xff\xd8":
+                        jpg_bytes = data
+                if not jpg_bytes:
+                    jpg_bytes, raw_ori = _read_raw_embedded_jpeg(fp)
+                if jpg_bytes:
+                    with Image.open(io.BytesIO(jpg_bytes)) as im:
+                        try:
+                            im.draft("RGB", (256, 256))
+                        except Exception:
+                            pass
+                        j_ex = im.getexif()
+                        j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+                        if j_ori != 1:
+                            im = ImageOps.exif_transpose(im)
+                        elif raw_ori != 1:
+                            im = _apply_pil_orientation(im, raw_ori)
+                        rgb_b, w96, h96 = _extract_rgb96_pil(im)
+        else:
+            with Image.open(fp) as im:
+                meta = _extract_exif_meta(im)
+                ex = _normalize_gallery_exif_dict(meta)
+                if _has_real_exif_dict(ex):
+                    try:
+                        if (im.format or "").upper() == "JPEG":
+                            im.draft("RGB", (256, 256))
+                    except Exception:
+                        pass
+                    im = ImageOps.exif_transpose(im)
+                    rgb_b, w96, h96 = _extract_rgb96_pil(im)
+    except Exception:
+        pass
+
+    res = (rgb_b, w96, h96, ex)
+    with _PC_VFP_CACHE_LOCK:
+        if len(_PC_VFP2_CACHE) > 25000:
+            for old_k in list(_PC_VFP2_CACHE.keys())[:4000]:
+                _PC_VFP2_CACHE.pop(old_k, None)
+        _PC_VFP2_CACHE[ck] = res
+        _PC_VFP2_DIRTY = True
+    return res
+
+
+def _vfp2_fast_fft_sz(n: int, require_even: bool = False) -> int:
+    k = max(16, int(n))
+    if require_even and (k % 2):
+        k += 1
+    while True:
+        if not require_even or (k % 2 == 0):
+            x = k
+            for f in (2, 3, 5):
+                while x % f == 0:
+                    x //= f
+            if x == 1:
+                return k
+        k += 2 if require_even else 1
+
+
+def _vfp2_channels_from_arr(arr_f: Any) -> tuple[Any, Any, Any, Any, Any, Any]:
+    lum_raw = 0.2126 * arr_f[:, :, 0] + 0.7152 * arr_f[:, :, 1] + 0.0722 * arr_f[:, :, 2]
+    # Gamma/log lift shadows so underexposed RAW shadows match lifted PS exports
+    lum = np.sqrt(np.maximum(lum_raw, 0.0) + 4.0)
+    gx_r = np.zeros_like(lum_raw)
+    gy_r = np.zeros_like(lum_raw)
+    gx_r[:, 1:-1] = lum_raw[:, 2:] - lum_raw[:, :-2]
+    gy_r[1:-1, :] = lum_raw[2:, :] - lum_raw[:-2, :]
+    # arcsinh gradient compression balances shadow structures vs blown-out sun/highlights
+    gx = np.arcsinh(gx_r * 0.12)
+    gy = np.arcsinh(gy_r * 0.12)
+    gmag = np.sqrt(gx * gx + gy * gy + 1e-4)
+    cb = arr_f[:, :, 2] - lum_raw
+    cr = arr_f[:, :, 0] - lum_raw
+    return lum, gmag, gx, gy, cb, cr
+
+
+def _vfp2_resize_rgb_channels(rgb96: Any, nw: int, nh: int) -> tuple[Any, Any, Any, Any, Any, Any]:
+    im = Image.fromarray(rgb96, mode="RGB").resize((nw, nh), Image.Resampling.BILINEAR)
+    return _vfp2_channels_from_arr(np.asarray(im, dtype=np.float32))
+
+
+def _vfp2_prep_stack_fft(stack: Any, fh: int, fw: int) -> tuple[Any, Any, Any]:
+    fs = np.fft.rfft2(stack, s=(fh, fw))
+    cs1 = np.pad(stack, ((0, 0), (1, 0), (1, 0))).cumsum(axis=1).cumsum(axis=2)
+    cs2 = np.pad(stack * stack, ((0, 0), (1, 0), (1, 0))).cumsum(axis=1).cumsum(axis=2)
+    return fs, cs1, cs2
+
+
+def _vfp2_zncc_map(fs: Any, cs1: Any, cs2: Any, H: int, W: int, fh: int, fw: int, tpl: Any) -> Any:
+    th, tw = tpl.shape
+    t0 = tpl - tpl.mean()
+    tnorm = float(np.sqrt(np.sum(t0 * t0)))
+    vh = H - th + 1
+    vw = W - tw + 1
+    if tnorm < 1e-5 or vh <= 0 or vw <= 0:
+        return np.zeros((fs.shape[0], max(1, vh), max(1, vw)), dtype=np.float32)
+    t0 = t0 / tnorm
+    ft = np.fft.rfft2(t0[::-1, ::-1], s=(fh, fw))
+    corr = np.fft.irfft2(fs * ft[None, :, :], s=(fh, fw))
+    num = corr[:, th - 1 : th - 1 + vh, tw - 1 : tw - 1 + vw]
+    win_s1 = cs1[:, th:, tw:] - cs1[:, :-th, tw:] - cs1[:, th:, :-tw] + cs1[:, :-th, :-tw]
+    win_s2 = cs2[:, th:, tw:] - cs2[:, :-th, tw:] - cs2[:, th:, :-tw] + cs2[:, :-th, :-tw]
+    var = np.maximum(win_s2 - (win_s1 * win_s1) / float(th * tw), 1e-5)
+    return np.clip(num / np.sqrt(var), -1.0, 1.0).astype(np.float32)
+
+
+def _vfp2_zncc_1d(a: Any, b: Any) -> float:
+    a0 = a - a.mean()
+    b0 = b - b.mean()
+    da = float(np.sqrt(np.sum(a0 * a0)))
+    db = float(np.sqrt(np.sum(b0 * b0)))
+    if da < 1e-5 or db < 1e-5:
+        return 0.0
+    return float(np.clip(np.sum(a0 * b0) / (da * db), -1.0, 1.0))
+
+
+def _calibrate_v2_score(raw_val: float) -> int:
+    """Map raw V3 ZNCC consensus score to intuitive 0..99% confidence.
+    Unrelated scenes (<= 0.42) stay <= 45%; true edited/cropped/sky-replaced originals score 62..99%.
+    """
+    v = max(0.0, min(1.0, float(raw_val)))
+    if v <= 0.42:
+        pct = (v / 0.42) * 45.0
+    elif v <= 0.55:
+        pct = 45.0 + ((v - 0.42) / 0.13) * 27.0
+    elif v <= 0.85:
+        pct = 72.0 + ((v - 0.55) / 0.30) * 23.0
+    else:
+        pct = 95.0 + ((v - 0.85) / 0.15) * 4.0
+    return max(0, min(99, int(round(pct))))
+
+
+def _vfp2_get_or_build_group_index(folder_key: str, pool_items: list[tuple[dict[str, Any], bytes, int, int, dict[str, str]]]) -> list[dict[str, Any]]:
+    sig_h = hashlib.sha1(
+        "|".join(f"{r['path_key']}:{r['mtime']}:{r['size']}" for r, _, _, _, _ in pool_items).encode("utf-8")
+    ).hexdigest()
+    ck = (folder_key, sig_h)
+    with _PC_VFP_CACHE_LOCK:
+        hit = _PC_FFT_GROUP_CACHE.get(ck)
+        if hit is not None:
+            return hit["groups"]
+
+    # Build 32px 3-channel (lum, gx, gy) smooth FFT index — ~105MB for 3,135 RAWs, crystal clear even at 32% crop
+    groups_map: dict[tuple[int, int], list[tuple[int, Any, Any, Any]]] = {}
+    for idx, (_, rgb_b, w96, h96, _) in enumerate(pool_items):
+        rgb96 = np.frombuffer(rgb_b, dtype=np.uint8).reshape((h96, w96, 3))
+        sc = 32.0 / max(w96, h96, 1)
+        cw = max(8, int(round(w96 * sc)))
+        ch = max(8, int(round(h96 * sc)))
+        lum_c, _, gx_c, gy_c, _, _ = _vfp2_resize_rgb_channels(rgb96, cw, ch)
+        groups_map.setdefault((ch, cw), []).append((idx, lum_c, gx_c, gy_c))
+
+    compiled: list[dict[str, Any]] = []
+    for (sh, sw), entries in groups_map.items():
+        idxs = [e[0] for e in entries]
+        fh = _vfp2_fast_fft_sz(sh * 2 - 1, require_even=False)
+        fw = _vfp2_fast_fft_sz(sw * 2 - 1, require_even=True)
+        compiled.append({
+            "sh": sh,
+            "sw": sw,
+            "fh": fh,
+            "fw": fw,
+            "idxs": idxs,
+            "lum": _vfp2_prep_stack_fft(np.stack([e[1] for e in entries], axis=0), fh, fw),
+            "gx": _vfp2_prep_stack_fft(np.stack([e[2] for e in entries], axis=0), fh, fw),
+            "gy": _vfp2_prep_stack_fft(np.stack([e[3] for e in entries], axis=0), fh, fw),
+        })
+
+    with _PC_VFP_CACHE_LOCK:
+        if len(_PC_FFT_GROUP_CACHE) >= 2:
+            _PC_FFT_GROUP_CACHE.pop(next(iter(_PC_FFT_GROUP_CACHE)))
+        _PC_FFT_GROUP_CACHE[ck] = {"groups": compiled}
+    return compiled
+
+
+def _vfp2_coarse_pass(
+    t_rgb96: Any,
+    n_pool: int,
+    compiled_groups: list[dict[str, Any]],
+    scales: list[float],
+    min_dim: int = 7,
+    crop_pen_k: float = 0.08,
+) -> tuple[Any, list[tuple[float, float, float, float] | None]]:
+    coarse_scores = np.full(n_pool, -1.0, dtype=np.float32)
+    best_meta: list[tuple[float, float, float, float] | None] = [None] * n_pool
+    th0, tw0 = t_rgb96.shape[:2]
+    t_aspect = tw0 / max(th0, 1)
+
+    for grp in compiled_groups:
+        sh, sw, fh, fw, idxs = grp["sh"], grp["sw"], grp["fh"], grp["fw"], grp["idxs"]
+        if sw / sh >= t_aspect:
+            max_h = sh
+            max_w = int(round(sh * t_aspect))
+        else:
+            max_w = sw
+            max_h = int(round(sw / t_aspect))
+
+        tested: set[tuple[int, int]] = set()
+        best_g = np.full(len(idxs), -1.0, dtype=np.float32)
+        best_g_meta: list[tuple[float, float, float, float] | None] = [None] * len(idxs)
+
+        for sc in scales:
+            nh = max(min_dim, min(sh, int(round(max_h * sc))))
+            nw = max(min_dim, min(sw, int(round(max_w * sc))))
+            if (nh, nw) in tested or nh < min_dim or nw < min_dim:
+                continue
+            tested.add((nh, nw))
+            tl, _, tgx, tgy, _, _ = _vfp2_resize_rgb_channels(t_rgb96, nw, nh)
+
+            m_lum = _vfp2_zncc_map(*grp["lum"], sh, sw, fh, fw, tl)
+            m_gx = _vfp2_zncc_map(*grp["gx"], sh, sw, fh, fw, tgx)
+            m_gy = _vfp2_zncc_map(*grp["gy"], sh, sw, fh, fw, tgy)
+
+            area_ratio = (nh * nw) / float(sh * sw)
+            crop_pen = 0.0 if area_ratio >= 0.35 else (0.35 - area_ratio) * crop_pen_k
+            joint = (0.30 * m_lum + 0.35 * m_gx + 0.35 * m_gy) - crop_pen
+
+            vw = joint.shape[2]
+            flat = joint.reshape(len(idxs), -1)
+            idx_max = np.argmax(flat, axis=1)
+            vals = flat[np.arange(len(idxs)), idx_max]
+            upd = vals > best_g
+            if np.any(upd):
+                best_g[upd] = vals[upd]
+                for lk in np.where(upd)[0]:
+                    im_k = int(idx_max[lk])
+                    best_g_meta[lk] = ((im_k // vw) / sh, (im_k % vw) / sw, nh / sh, nw / sw)
+
+        for lk, oi in enumerate(idxs):
+            coarse_scores[oi] = best_g[lk]
+            best_meta[oi] = best_g_meta[lk]
+
+    return coarse_scores, best_meta
+
+
+def _vfp2_fine_verify_one(
+    t_rgb96: Any,
+    t_flip: Any,
+    pool_items: list[tuple[dict[str, Any], bytes, int, int, dict[str, str]]],
+    idx: int,
+    mode: str,
+    meta: tuple[float, ...],
+) -> float:
+    _, rgb_b, w96, h96, _ = pool_items[idx]
+    src_rgb96 = np.frombuffer(rgb_b, dtype=np.uint8).reshape((h96, w96, 3))
+    sf_lum, sf_gmag, sf_gx, sf_gy, sf_cb, sf_cr = _vfp2_channels_from_arr(src_rgb96.astype(np.float32))
+    SH, SW = sf_lum.shape
+    th0 = t_rgb96.shape[0]
+
+    if mode in ("mid", "bot"):
+        byf, bxf, bhf, bwf = meta[0], meta[1], meta[2], meta[3]
+        sub_t = t_rgb96[int(th0 * 0.22) : int(th0 * 0.64), :, :] if mode == "mid" else t_rgb96[int(th0 * 0.40) :, :, :]
+        best_band = -1.0
+        for sc_adj in (0.94, 1.0, 1.06):
+            nh = max(10, min(SH, int(round(bhf * SH * sc_adj))))
+            nw = max(12, min(SW, int(round(bwf * SW * sc_adj))))
+            cy = int(round(byf * SH))
+            cx = int(round(bxf * SW))
+            y0 = max(0, min(SH - nh, cy - 5))
+            x0 = max(0, min(SW - nw, cx - 5))
+            y1 = min(SH, y0 + nh + 10)
+            x1 = min(SW, x0 + nw + 10)
+            if y1 - y0 < nh or x1 - x0 < nw:
+                continue
+            tl, tg, tgx, tgy, tcb, tcr = _vfp2_resize_rgb_channels(sub_t, nw, nh)
+            pH, pW = y1 - y0, x1 - x0
+            pfh = _vfp2_fast_fft_sz(pH + nh - 1, require_even=False)
+            pfw = _vfp2_fast_fft_sz(pW + nw - 1, require_even=True)
+            ml = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_lum[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tl)[0]
+            mg = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_gmag[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tg)[0]
+            mx = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_gx[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tgx)[0]
+            my = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_gy[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tgy)[0]
+            joint = 0.22 * ml + 0.26 * mg + 0.26 * mx + 0.26 * my
+            mi = int(np.argmax(joint))
+            vw = joint.shape[1]
+            by, bx = mi // vw, mi % vw
+            ay, ax = y0 + by, x0 + bx
+            gscore = float(joint[by, bx])
+            c_col = 0.5 * (
+                max(0.0, _vfp2_zncc_1d(sf_cb[ay : ay + nh, ax : ax + nw], tcb))
+                + max(0.0, _vfp2_zncc_1d(sf_cr[ay : ay + nh, ax : ax + nw], tcr))
+            )
+            # Mild -0.08 prior vs full-frame so true full-frame beats partial, while 0.85+ sky/reflection edits easily score 0.77+
+            val = (0.88 * gscore + 0.12 * c_col) - 0.08
+            if val > best_band:
+                best_band = val
+        return best_band
+
+    cur_t = t_flip if (mode == "flip" and t_flip is not None) else t_rgb96
+    yf, xf, hf, wf = meta[0], meta[1], meta[2], meta[3]
+    best_fine = -1.0
+    for sc_adj in (0.93, 1.0, 1.07):
+        nh = max(12, min(SH, int(round(hf * SH * sc_adj))))
+        nw = max(12, min(SW, int(round(wf * SW * sc_adj))))
+        cy = int(round(yf * SH))
+        cx = int(round(xf * SW))
+        y0 = max(0, min(SH - nh, cy - 5))
+        x0 = max(0, min(SW - nw, cx - 5))
+        y1 = min(SH, y0 + nh + 10)
+        x1 = min(SW, x0 + nw + 10)
+        if y1 - y0 < nh or x1 - x0 < nw:
+            continue
+        tl, tg, tgx, tgy, tcb, tcr = _vfp2_resize_rgb_channels(cur_t, nw, nh)
+        pH, pW = y1 - y0, x1 - x0
+        pfh = _vfp2_fast_fft_sz(pH + nh - 1, require_even=False)
+        pfw = _vfp2_fast_fft_sz(pW + nw - 1, require_even=True)
+        ml = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_lum[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tl)[0]
+        mg = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_gmag[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tg)[0]
+        mx = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_gx[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tgx)[0]
+        my = _vfp2_zncc_map(*_vfp2_prep_stack_fft(sf_gy[None, y0:y1, x0:x1], pfh, pfw), pH, pW, pfh, pfw, tgy)[0]
+
+        joint = 0.22 * ml + 0.26 * mg + 0.26 * mx + 0.26 * my
+        mi = int(np.argmax(joint))
+        vw = joint.shape[1]
+        by, bx = mi // vw, mi % vw
+        ay, ax = y0 + by, x0 + bx
+        gscore = float(joint[by, bx])
+
+        c_col = 0.5 * (
+            max(0.0, _vfp2_zncc_1d(sf_cb[ay : ay + nh, ax : ax + nw], tcb))
+            + max(0.0, _vfp2_zncc_1d(sf_cr[ay : ay + nh, ax : ax + nw], tcr))
+        )
+
+        # Robust 3x3 block gradient consensus (tolerates sky replacement / watermark / local retouch)
+        block_vals: list[float] = []
+        for br in range(3):
+            r0 = (br * nh) // 3
+            r1 = ((br + 1) * nh) // 3
+            for bc in range(3):
+                c0 = (bc * nw) // 3
+                c1 = ((bc + 1) * nw) // 3
+                if r1 - r0 >= 4 and c1 - c0 >= 4:
+                    bx_s = _vfp2_zncc_1d(sf_gx[ay + r0 : ay + r1, ax + c0 : ax + c1], tgx[r0:r1, c0:c1])
+                    by_s = _vfp2_zncc_1d(sf_gy[ay + r0 : ay + r1, ax + c0 : ax + c1], tgy[r0:r1, c0:c1])
+                    bl_s = _vfp2_zncc_1d(sf_lum[ay + r0 : ay + r1, ax + c0 : ax + c1], tl[r0:r1, c0:c1])
+                    block_vals.append(0.35 * bx_s + 0.35 * by_s + 0.30 * bl_s)
+        if len(block_vals) >= 6:
+            block_vals.sort(reverse=True)
+            robust_blk = sum(block_vals[:6]) / 6.0
+        else:
+            robust_blk = gscore
+
+        area_ratio = (nh * nw) / float(SH * SW)
+        crop_pen = 0.0 if area_ratio >= 0.35 else (0.35 - area_ratio) * 0.06
+        val = 0.62 * gscore + 0.28 * robust_blk + 0.10 * c_col - crop_pen
+        if val > best_fine:
+            best_fine = val
+    return best_fine
+
+
+def _vfp2_score_target(
+    t_rgb96: Any,
+    pool_items: list[tuple[dict[str, Any], bytes, int, int, dict[str, str]]],
+    compiled_groups: list[dict[str, Any]],
+) -> list[tuple[float, int]]:
+    n_pool = len(pool_items)
+    if n_pool == 0:
+        return []
+
+    # Bucket 1: Standard / full-frame crops (100%..68%) — guaranteed dedicated Top-28 slots so small sky patches never crowd them out!
+    s_std, m_std = _vfp2_coarse_pass(t_rgb96, n_pool, compiled_groups, [1.0, 0.84, 0.68])
+    best_by_idx: dict[int, float] = {}
+    t_flip: Any = None
+
+    for raw_i in np.argsort(-s_std)[:28]:
+        i = int(raw_i)
+        if m_std[i] is not None:
+            val = _vfp2_fine_verify_one(t_rgb96, None, pool_items, i, "full", m_std[i])
+            if val > best_by_idx.get(i, -2.0):
+                best_by_idx[i] = val
+
+    # Fast short-circuit when standard crop already found an unmistakable match (>= 0.72 => >= 85% calibrated)
+    best_so_far = max(best_by_idx.values()) if best_by_idx else -1.0
+    if best_so_far < 0.72:
+        # Bucket 2: Deep / extreme telephoto crops (54%..32%) — dedicated Top-24 slots
+        s_deep, m_deep = _vfp2_coarse_pass(t_rgb96, n_pool, compiled_groups, [0.54, 0.42, 0.32])
+        extra_tasks: list[tuple[int, str, tuple[float, ...]]] = []
+        for raw_i in np.argsort(-s_deep)[:24]:
+            i = int(raw_i)
+            if m_deep[i] is not None:
+                extra_tasks.append((i, "full", m_deep[i]))
+
+        # Probes A & B: Middle band & bottom-60% band — catches PS sky replacement AND synthetic mirror water reflections!
+        th0 = t_rgb96.shape[0]
+        if th0 >= 24:
+            mid_patch = t_rgb96[int(th0 * 0.22) : int(th0 * 0.64), :, :]
+            ms, mm = _vfp2_coarse_pass(mid_patch, n_pool, compiled_groups, [1.0, 0.80, 0.62], min_dim=6, crop_pen_k=0.04)
+            for raw_i in np.argsort(-ms)[:14]:
+                i = int(raw_i)
+                if mm[i] is not None:
+                    extra_tasks.append((i, "mid", mm[i]))
+
+            bot_patch = t_rgb96[int(th0 * 0.40) :, :, :]
+            bs, bm = _vfp2_coarse_pass(bot_patch, n_pool, compiled_groups, [1.0, 0.80, 0.62], min_dim=6, crop_pen_k=0.04)
+            for raw_i in np.argsort(-bs)[:14]:
+                i = int(raw_i)
+                if bm[i] is not None:
+                    extra_tasks.append((i, "bot", bm[i]))
+
+        # Probe C: Horizontal mirror flip check
+        t_flip = np.ascontiguousarray(t_rgb96[:, ::-1, :])
+        fs, fm = _vfp2_coarse_pass(t_flip, n_pool, compiled_groups, [1.0, 0.78, 0.58])
+        for raw_i in np.argsort(-fs)[:8]:
+            i = int(raw_i)
+            if fm[i] is not None and float(fs[i]) > (float(s_std[i]) + 0.04):
+                extra_tasks.append((i, "flip", fm[i]))
+
+        for i, mode, meta in extra_tasks:
+            val = _vfp2_fine_verify_one(t_rgb96, t_flip, pool_items, i, mode, meta)
+            if val > best_by_idx.get(i, -2.0):
+                best_by_idx[i] = val
+
+    final_scores = [(val, i) for i, val in best_by_idx.items()]
+    final_scores.sort(key=lambda x: -x[0])
+    return final_scores
+
+
+def _match_pc_folder_exif_sync(
+    folder: Path | list[Path],
+    targets: list[dict[str, Any]],
+    target_thumbs: dict[str, bytes],
+    min_score: int = 72,
+    use_visual: bool = True,
+    top_k: int = 1,
+) -> dict[str, Any]:
+    exif_exts = RAW_IMAGE_EXTS | {".jpg", ".jpeg"}
+    folder_list = [folder] if isinstance(folder, Path) else list(folder)
+    resolved_roots: list[Path] = []
+    seen_roots: set[str] = set()
+    app_res = BASE_DIR.resolve()
+    for fld in folder_list:
+        try:
+            rr = fld.resolve()
+        except OSError:
+            continue
+        rr_s = str(rr).lower()
+        if rr == app_res or not rr.is_dir() or rr_s in seen_roots:
+            continue
+        seen_roots.add(rr_s)
+        resolved_roots.append(rr)
+
+    multi_root = len(resolved_roots) > 1
+    folder_label = " + ".join(str(r) for r in resolved_roots) if resolved_roots else ""
+    all_files: list[dict[str, Any]] = []
+    by_stem: dict[str, list[dict[str, Any]]] = {}
+    seen_file_keys: set[str] = set()
+
+    scanned = 0
+    for root_res in resolved_roots:
+        root_tag = root_res.name
+        for root_s, dirs, files in os.walk(root_res):
+            dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d.lower() not in SKIP_LIST_NAMES]
+            rp = Path(root_s)
+            try:
+                if rp.resolve() == app_res:
+                    dirs[:] = []
+                    continue
+            except OSError:
+                continue
+            try:
+                rel_dir = str(rp.resolve().relative_to(root_res))
+            except Exception:
+                rel_dir = ""
+            rel_dir_l = rel_dir.lower()
+            in_edited = any(h in rel_dir_l for h in _EDITED_DIR_HINTS)
+            for fn in sorted(files):
+                if fn.startswith("."):
+                    continue
+                fp = rp / fn
+                ext = fp.suffix.lower()
+                if ext not in exif_exts:
+                    continue
+                fp_key = str(fp).lower()
+                if fp_key in seen_file_keys:
+                    continue
+                seen_file_keys.add(fp_key)
+                scanned += 1
+                if scanned > 25000:
+                    break
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                if st.st_size <= 0:
+                    continue
+                rel_p = fn if rel_dir in ("", ".") else f"{rel_dir}/{fn}"
+                if multi_root:
+                    rel_p = f"{root_tag}/{rel_p}"
+                rec = {
+                    "fp": fp,
+                    "path_key": fp_key,
+                    "st": st,
+                    "name": fn,
+                    "stem": fp.stem.lower(),
+                    "rel": rel_p.replace("\\", "/"),
+                    "size": int(st.st_size),
+                    "mtime": int(st.st_mtime),
+                    "is_raw": ext in RAW_IMAGE_EXTS,
+                    "in_edited": in_edited,
+                }
+                all_files.append(rec)
+                for k in _stem_lookup_keys(fp.stem):
+                    by_stem.setdefault(k, []).append(rec)
+            if scanned > 25000:
+                break
+        if scanned > 25000:
+            break
+
+    top_k = max(1, min(12, int(top_k or 1)))
+    candidates_out: list[dict[str, Any]] = []
+    fallback_out: list[dict[str, Any]] = []
+    visual_targets: list[dict[str, Any]] = []
+    used_src_by_target: dict[str, set[str]] = {}
+    used_exif_sig_by_target: dict[str, set[tuple[str, ...]]] = {}
+
+    def _exif_dedup_sig(ex: dict[str, str], stem_str: str) -> tuple[str, ...]:
+        base_k = (_stem_lookup_keys(stem_str) or [stem_str.lower()])[-1]
+        return (
+            base_k,
+            str(ex.get("model") or ""),
+            str(ex.get("focal") or ""),
+            str(ex.get("fnumber") or ""),
+            str(ex.get("exposure") or ""),
+            str(ex.get("iso") or ""),
+            str(ex.get("taken_at") or ""),
+            str(ex.get("taken_time") or ""),
+        )
+
+    # Stage 1: Exact / variant filename stem match (instant, prefers RAW & non-edited dir)
+    for t in targets:
+        t_rel = str(t.get("rel") or "")
+        t_name = str(t.get("name") or Path(t_rel).name)
+        t_stem = Path(t_name).stem.lower()
+        keys = _stem_lookup_keys(Path(t_name).stem)
+        pool: list[tuple[int, dict[str, Any]]] = []
+        seen_p: set[str] = set()
+        for ki, k in enumerate(keys):
+            for rec in by_stem.get(k, []):
+                ps = str(rec["fp"])
+                if ps in seen_p:
+                    continue
+                seen_p.add(ps)
+                exact = rec["stem"] == t_stem
+                pri = (100 if rec["is_raw"] else (80 if not rec["in_edited"] else 50)) + (10 if exact else (5 if ki == 0 else 0))
+                pool.append((pri, rec))
+        pool.sort(key=lambda x: (-x[0], not x[1]["is_raw"], x[1]["mtime"]))
+
+        name_limit = 1 if top_k == 1 else min(3, top_k)
+        found_for_t = 0
+        used_set = used_src_by_target.setdefault(t_rel, set())
+        sig_set = used_exif_sig_by_target.setdefault(t_rel, set())
+        for _, rec in pool[: max(8, name_limit * 3)]:
+            ex = _extract_gallery_exif_local(rec["fp"])
+            if _has_real_exif_dict(ex):
+                dsig = _exif_dedup_sig(ex, Path(rec["name"]).stem)
+                if rec["in_edited"] and not rec["is_raw"] and dsig in sig_set:
+                    continue
+                matched_score = 100 if rec["stem"] == t_stem else 96
+                used_set.add(str(rec["fp"]))
+                sig_set.add(dsig)
+                candidates_out.append({
+                    "target": t,
+                    "source": {
+                        "name": rec["name"],
+                        "rel": rec["rel"],
+                        "path": str(rec["fp"]),
+                        "mtime": rec["mtime"],
+                        "size": rec["size"],
+                        "is_raw": rec["is_raw"],
+                        "exif": ex,
+                    },
+                    "score": matched_score,
+                    "match_type": "name",
+                })
+                found_for_t += 1
+                if found_for_t >= name_limit:
+                    break
+
+        if found_for_t == 0 or top_k > 1:
+            visual_targets.append(t)
+
+    # Stage 2: Full-coverage V3 Multi-Scale Coherent ZNCC (NumPy, up to 20,000 files — zero truncation!)
+    visual_checked = 0
+    best_visual_score = 0
+    engine_name = "v3_zncc" if np is not None else "v1_dhash"
+    if use_visual and visual_targets and all_files:
+        from concurrent.futures import ThreadPoolExecutor
+
+        if np is not None:
+            _vfp2_load_disk_cache()
+            t_rgbs: list[tuple[dict[str, Any], Any]] = []
+            for t in visual_targets:
+                tb = target_thumbs.get(str(t.get("rel") or ""))
+                if not tb:
+                    continue
+                try:
+                    with Image.open(io.BytesIO(tb)) as im:
+                        im = ImageOps.exif_transpose(im)
+                        rb, tw96, th96 = _extract_rgb96_pil(im)
+                        t_rgbs.append((t, np.frombuffer(rb, dtype=np.uint8).reshape((th96, tw96, 3))))
+                except Exception:
+                    continue
+
+            if t_rgbs:
+                ordered_files = sorted(all_files, key=lambda r: (r["in_edited"], not r["is_raw"], -r["mtime"]))[:20000]
+
+                def _eval_v2(rec: dict[str, Any]):
+                    return rec, _compute_local_vfp2_and_exif(rec["fp"], rec["st"])
+
+                pool_items: list[tuple[dict[str, Any], bytes, int, int, dict[str, str]]] = []
+                with ThreadPoolExecutor(max_workers=8) as ex_pool:
+                    for rec, (rgb_b, w96, h96, ex_s) in ex_pool.map(_eval_v2, ordered_files):
+                        visual_checked += 1
+                        if rgb_b is not None and w96 >= 12 and h96 >= 12 and _has_real_exif_dict(ex_s):
+                            pool_items.append((rec, rgb_b, w96, h96, ex_s))
+
+                _vfp2_save_disk_cache()
+
+                if pool_items:
+                    compiled_groups = _vfp2_get_or_build_group_index(folder_label, pool_items)
+                    for t, t_rgb96 in t_rgbs:
+                        t_rel = str(t.get("rel") or "")
+                        used_set = used_src_by_target.setdefault(t_rel, set())
+                        sig_set = used_exif_sig_by_target.setdefault(t_rel, set())
+                        already_n = len(used_set)
+                        remain_k = max(0, top_k - already_n)
+                        if remain_k <= 0:
+                            continue
+                        ranked = _vfp2_score_target(t_rgb96, pool_items, compiled_groups)
+                        added_k = 0
+                        top_vis_sc = _calibrate_v2_score(ranked[0][0]) if ranked else 0
+                        for raw_val, idx in ranked:
+                            rec, _, _, _, ex_s = pool_items[idx]
+                            rec_p = str(rec["fp"])
+                            if rec_p in used_set:
+                                continue
+                            sc = _calibrate_v2_score(raw_val)
+                            if sc > best_visual_score:
+                                best_visual_score = sc
+                            item_obj = {
+                                "target": t,
+                                "source": {
+                                    "name": rec["name"],
+                                    "rel": rec["rel"],
+                                    "path": rec_p,
+                                    "mtime": rec["mtime"],
+                                    "size": rec["size"],
+                                    "is_raw": rec["is_raw"],
+                                    "exif": ex_s,
+                                },
+                                "score": sc,
+                                "match_type": "visual",
+                            }
+                            # Collect low-confidence fallbacks in single-photo picker mode so user can always expand & inspect
+                            if sc < min_score or (top_vis_sc >= 86 and sc < 72 and (top_vis_sc - sc) >= 20):
+                                if top_k > 1 and len(fallback_out) < 6 and sc >= 28:
+                                    fallback_out.append(item_obj)
+                                continue
+                            dsig = _exif_dedup_sig(ex_s, Path(rec["name"]).stem)
+                            if rec["in_edited"] and not rec["is_raw"] and dsig in sig_set:
+                                continue
+                            used_set.add(rec_p)
+                            sig_set.add(dsig)
+                            candidates_out.append(item_obj)
+                            added_k += 1
+                            if added_k >= remain_k:
+                                break
+        else:
+            t_vfps: list[tuple[dict[str, Any], dict[str, Any], int, int]] = []
+            for t in visual_targets:
+                tb = target_thumbs.get(str(t.get("rel") or ""))
+                if not tb:
+                    continue
+                vfp, tw, th = _compute_bytes_vfp(tb)
+                if vfp:
+                    t_vfps.append((t, vfp, tw or int(t.get("width") or 0), th or int(t.get("height") or 0)))
+
+            if t_vfps:
+                ordered_files = sorted(all_files, key=lambda r: (r["in_edited"], not r["is_raw"], -r["mtime"]))[:400]
+
+                def _eval_one(rec: dict[str, Any]):
+                    return rec, _compute_local_vfp_and_exif(rec["fp"], rec["st"])
+
+                hits_by_target: dict[str, list[tuple[int, dict[str, Any], dict[str, str]]]] = {}
+                with ThreadPoolExecutor(max_workers=4) as ex_pool:
+                    for rec, (vfp_s, ex_s, sw, sh) in ex_pool.map(_eval_one, ordered_files):
+                        visual_checked += 1
+                        if not vfp_s or not _has_real_exif_dict(ex_s):
+                            continue
+                        rec_p = str(rec["fp"])
+                        for t, vfp_t, tw, th in t_vfps:
+                            t_rel = str(t.get("rel") or "")
+                            if rec_p in used_src_by_target.get(t_rel, set()):
+                                continue
+                            sc = _pc_vfp_similarity(vfp_t, vfp_s, str(t.get("name") or ""), rec["name"], tw, th, sw, sh)
+                            if sc > best_visual_score:
+                                best_visual_score = sc
+                            if sc >= min_score:
+                                hits_by_target.setdefault(t_rel, []).append((sc, rec, ex_s))
+
+                for t, _, _, _ in t_vfps:
+                    t_rel = str(t.get("rel") or "")
+                    already_n = len(used_src_by_target.get(t_rel, set()))
+                    remain_k = max(0, top_k - already_n)
+                    if remain_k <= 0:
+                        continue
+                    t_hits = hits_by_target.get(t_rel) or []
+                    t_hits.sort(key=lambda x: (-x[0], not x[1]["is_raw"], x[1]["mtime"]))
+                    for sc, rec, ex_s in t_hits[:remain_k]:
+                        candidates_out.append({
+                            "target": t,
+                            "source": {
+                                "name": rec["name"],
+                                "rel": rec["rel"],
+                                "path": str(rec["fp"]),
+                                "mtime": rec["mtime"],
+                                "size": rec["size"],
+                                "is_raw": rec["is_raw"],
+                                "exif": ex_s,
+                            },
+                            "score": sc,
+                            "match_type": "visual",
+                        })
+
+    candidates_out.sort(key=lambda x: (0 if x["match_type"] == "name" else 1, -int(x["score"]), not bool(x["source"].get("is_raw"))))
+    return {
+        "ok": True,
+        "pc_online": True,
+        "engine": engine_name,
+        "folder": folder_label,
+        "folders_count": len(resolved_roots),
+        "scanned_files": len(all_files),
+        "visual_checked": visual_checked,
+        "best_visual_score": best_visual_score,
+        "candidates": candidates_out,
+        "fallback_candidates": fallback_out,
+    }
+
+
+@app.post("/api/pc-gallery-sync/match-exif")
+async def api_gallery_pc_match_exif(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="无效请求")
+
+    raw_folders_arg = body.get("folders")
+    raw_folder = str(body.get("folder") or "").strip()
+    scan_roots: list[Path] = []
+
+    if raw_folder == "__ALL__" or (isinstance(raw_folders_arg, list) and len(raw_folders_arg) > 0):
+        cand_strs: list[str] = []
+        if isinstance(raw_folders_arg, list) and raw_folders_arg:
+            cand_strs = [str(x).strip() for x in raw_folders_arg if str(x).strip()]
+        else:
+            prev_r = CONFIG.get("gallery_match_recent") if isinstance(CONFIG.get("gallery_match_recent"), list) else []
+            cand_strs = (
+                [str(CONFIG.get("gallery_match_dir") or "")]
+                + [str(x) for x in prev_r if isinstance(x, str)]
+                + [str(CONFIG.get("gallery_exif_root") or ""), str(Path.home() / "Pictures" / "RAW"), str(Path.home() / "Pictures")]
+            )
+        seen_r: set[str] = set()
+        for cs in cand_strs:
+            if not cs or cs == "__ALL__":
+                continue
+            try:
+                p = _resolve_existing_path(cs)
+                if p.is_dir() and p.resolve() != BASE_DIR.resolve():
+                    pk = str(p.resolve()).lower()
+                    if pk not in seen_r:
+                        seen_r.add(pk)
+                        scan_roots.append(p)
+            except HTTPException:
+                continue
+        if not scan_roots:
+            raise HTTPException(status_code=400, detail="未找到可用的常用原片文件夹")
+    else:
+        if not raw_folder:
+            raw_folder = str(CONFIG.get("gallery_match_dir") or CONFIG.get("gallery_exif_root") or "").strip()
+        if not raw_folder:
+            for cand in (Path.home() / "Pictures" / "RAW", Path.home() / "Pictures", Path.home() / "Pictures"):
+                if cand.is_dir():
+                    raw_folder = str(cand)
+                    break
+        if not raw_folder:
+            raise HTTPException(status_code=400, detail="请选择或填写电脑原片文件夹")
+        folder = _resolve_existing_path(raw_folder)
+        if not folder.is_dir():
+            raise HTTPException(status_code=400, detail="指定路径不是文件夹")
+        if folder.resolve() == BASE_DIR.resolve():
+            raise HTTPException(status_code=403, detail="禁止扫描网盘程序目录")
+        folder_s = str(folder)
+        CONFIG["gallery_match_dir"] = folder_s
+        prev_recent = CONFIG.get("gallery_match_recent") if isinstance(CONFIG.get("gallery_match_recent"), list) else []
+        new_recent = [folder_s] + [str(x) for x in prev_recent if isinstance(x, str) and x != folder_s]
+        CONFIG["gallery_match_recent"] = new_recent[:5]
+        _save_config()
+        scan_roots = [folder]
+
+    targets = body.get("targets")
+    if not isinstance(targets, list) or not targets:
+        cloud_data = await _cloud_json("GET", "/api/gallery/list")
+        targets = [p for p in (cloud_data.get("photos") or []) if not _has_real_exif_dict(p.get("exif"))]
+    targets = [t for t in targets[:80] if isinstance(t, dict) and t.get("rel")]
+    if not targets:
+        return {
+            "ok": True,
+            "pc_online": True,
+            "folder": " + ".join(str(r) for r in scan_roots),
+            "scanned_files": 0,
+            "visual_checked": 0,
+            "best_visual_score": 0,
+            "candidates": [],
+            "fallback_candidates": [],
+        }
+
+    min_score = max(46, min(98, int(body.get("min_score") or 64)))
+    use_visual = bool(body.get("use_visual", True))
+    top_k = max(1, min(12, int(body.get("top_k") or 1)))
+
+    target_thumbs: dict[str, bytes] = {}
+    if use_visual:
+        base, tok = _cloud_fs_info()
+        sess = await _get_http_session()
+        hdrs = {"X-Cloud-Token": tok} if tok else {}
+
+        async def _fetch_t(t_item: dict[str, Any]) -> None:
+            rel = str(t_item.get("rel") or "")
+            if not rel:
+                return
+            try:
+                async with sess.get(
+                    f"{base}/api/gallery/thumb",
+                    params={"path": rel, "w": "180"},
+                    headers=hdrs,
+                    timeout=aiohttp.ClientTimeout(total=10),
+                ) as resp:
+                    if resp.status == 200:
+                        target_thumbs[rel] = await resp.read()
+            except Exception:
+                pass
+
+        await asyncio.gather(*(_fetch_t(t) for t in targets[:40]))
+
+    return await asyncio.to_thread(_match_pc_folder_exif_sync, scan_roots, targets, target_thumbs, min_score, use_visual, top_k)
 
 
 @app.post("/api/pc-gallery-sync/scan")
@@ -5434,23 +7062,208 @@ def _unique_pc_dest(directory: Path, name: str) -> Path:
     return dest
 
 
-def _read_win_clipboard_sync() -> str:
+_MAX_CLIPBOARD_IMG_BYTES = 20 * 1024 * 1024
+_WIN_CLIP_IMG_CACHE: dict[str, Any] = {"seq": -1, "data": b"", "mime": "image/png", "w": 0, "h": 0}
+_WIN_CLIP_IMG_LOCK = threading.Lock()
+_CLIP_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+
+
+def _win_clip_seq() -> int:
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+    except Exception:
+        return int(time.time() * 1000)
+
+
+def _win_clipboard_state_sync() -> dict[str, Any]:
     import win32clipboard
     import win32con
 
+    seq = _win_clip_seq()
+    txt = ""
+    has_img = False
     for _ in range(4):
         try:
             win32clipboard.OpenClipboard()
             try:
                 if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
                     val = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
-                    return str(val or "")[:65536]
-                return ""
+                    txt = str(val or "")[:65536]
+                if (
+                    win32clipboard.IsClipboardFormatAvailable(win32con.CF_DIB)
+                    or win32clipboard.IsClipboardFormatAvailable(getattr(win32con, "CF_DIBV5", 17))
+                    or win32clipboard.IsClipboardFormatAvailable(win32con.CF_BITMAP)
+                ):
+                    has_img = True
+                elif win32clipboard.IsClipboardFormatAvailable(win32con.CF_HDROP):
+                    try:
+                        files = win32clipboard.GetClipboardData(win32con.CF_HDROP)
+                        if isinstance(files, (tuple, list)) and len(files) == 1:
+                            p = Path(str(files[0]))
+                            if p.is_file() and p.suffix.lower() in _CLIP_IMG_EXTS:
+                                has_img = True
+                    except Exception:
+                        pass
+                break
             finally:
                 win32clipboard.CloseClipboard()
         except Exception:
             time.sleep(0.03)
-    return ""
+
+    img_w = img_h = img_size = 0
+    if has_img:
+        with _WIN_CLIP_IMG_LOCK:
+            if _WIN_CLIP_IMG_CACHE["seq"] == seq and _WIN_CLIP_IMG_CACHE["data"]:
+                img_w = int(_WIN_CLIP_IMG_CACHE["w"])
+                img_h = int(_WIN_CLIP_IMG_CACHE["h"])
+                img_size = len(_WIN_CLIP_IMG_CACHE["data"])
+    return {
+        "ok": True,
+        "text": txt,
+        "length": len(txt),
+        "has_image": has_img,
+        "image_seq": seq if has_img else 0,
+        "image_w": img_w,
+        "image_h": img_h,
+        "image_size": img_size,
+        "source": "pc",
+    }
+
+
+def _read_win_clipboard_image_sync() -> tuple[bytes, str, int, int, int]:
+    from PIL import ImageGrab
+
+    seq = _win_clip_seq()
+    with _WIN_CLIP_IMG_LOCK:
+        if _WIN_CLIP_IMG_CACHE["seq"] == seq and _WIN_CLIP_IMG_CACHE["data"]:
+            return (
+                _WIN_CLIP_IMG_CACHE["data"],
+                _WIN_CLIP_IMG_CACHE["mime"],
+                int(_WIN_CLIP_IMG_CACHE["w"]),
+                int(_WIN_CLIP_IMG_CACHE["h"]),
+                seq,
+            )
+
+    raw_obj = None
+    for _ in range(4):
+        try:
+            raw_obj = ImageGrab.grabclipboard()
+            break
+        except Exception:
+            time.sleep(0.04)
+
+    im = None
+    if isinstance(raw_obj, Image.Image):
+        im = raw_obj
+    elif isinstance(raw_obj, list) and len(raw_obj) == 1:
+        fp = Path(str(raw_obj[0]))
+        if fp.is_file() and fp.suffix.lower() in _CLIP_IMG_EXTS:
+            with Image.open(fp) as loaded:
+                im = ImageOps.exif_transpose(loaded).copy()
+
+    if im is None:
+        raise FileNotFoundError("电脑剪贴板当前没有图片")
+
+    try:
+        if max(im.size) > 2560:
+            im.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
+        w, h = im.size
+        has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+        if has_alpha:
+            if im.mode != "RGBA":
+                im = im.convert("RGBA")
+            buf = io.BytesIO()
+            im.save(buf, format="PNG", optimize=True)
+            data, mime = buf.getvalue(), "image/png"
+        else:
+            if im.mode != "RGB":
+                im = im.convert("RGB")
+            png_buf = io.BytesIO()
+            im.save(png_buf, format="PNG", optimize=True)
+            png_bytes = png_buf.getvalue()
+            # Keep lossless PNG for crisp UI screenshots <= 1.6MB; use Q90 JPEG for large photos over 5G
+            if len(png_bytes) <= 1600 * 1024:
+                data, mime = png_bytes, "image/png"
+            else:
+                jpg_buf = io.BytesIO()
+                im.save(jpg_buf, format="JPEG", quality=90, optimize=True)
+                data, mime = jpg_buf.getvalue(), "image/jpeg"
+    finally:
+        try:
+            im.close()
+        except Exception:
+            pass
+
+    with _WIN_CLIP_IMG_LOCK:
+        _WIN_CLIP_IMG_CACHE.update({"seq": seq, "data": data, "mime": mime, "w": w, "h": h})
+    return data, mime, w, h, seq
+
+
+def _write_win_clipboard_image_sync(raw_bytes: bytes) -> dict[str, Any]:
+    import win32clipboard
+    import win32con
+
+    if not raw_bytes or len(raw_bytes) > _MAX_CLIPBOARD_IMG_BYTES:
+        raise ValueError("图片为空或超过 20MB 限制")
+    with Image.open(io.BytesIO(raw_bytes)) as src_im:
+        im = ImageOps.exif_transpose(src_im)
+        if max(im.size) > 4096:
+            im.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
+        w, h = im.size
+        # 1. PNG payload (for PS / Word / Chrome / modern apps supporting transparency)
+        png_im = im.convert("RGBA") if (im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)) else im.convert("RGB")
+        png_buf = io.BytesIO()
+        png_im.save(png_buf, format="PNG")
+        png_data = png_buf.getvalue()
+        # 2. Universal Win32 CF_DIB (24-bit RGB BMP without 14-byte BITMAPFILEHEADER)
+        if png_im.mode == "RGBA":
+            rgb = Image.new("RGB", png_im.size, (255, 255, 255))
+            rgb.paste(png_im, mask=png_im.split()[-1])
+        else:
+            rgb = png_im
+        bmp_buf = io.BytesIO()
+        rgb.save(bmp_buf, format="BMP")
+        dib_data = bmp_buf.getvalue()[14:]
+
+        # Preview cache payload (compact <= 2560px)
+        prev_im = png_im.copy()
+        if max(prev_im.size) > 2560:
+            prev_im.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
+        pbuf = io.BytesIO()
+        if prev_im.mode == "RGBA":
+            prev_im.save(pbuf, format="PNG", optimize=True)
+            prev_data, prev_mime = pbuf.getvalue(), "image/png"
+        else:
+            prev_im.save(pbuf, format="JPEG", quality=90, optimize=True)
+            prev_data, prev_mime = pbuf.getvalue(), "image/jpeg"
+
+    png_fmt = win32clipboard.RegisterClipboardFormat("PNG")
+    written = False
+    for _ in range(5):
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32con.CF_DIB, dib_data)
+                win32clipboard.SetClipboardData(png_fmt, png_data)
+                written = True
+                break
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            time.sleep(0.04)
+    if not written:
+        raise RuntimeError("写入电脑剪贴板失败（剪贴板正被其他程序占用）")
+
+    new_seq = _win_clip_seq()
+    with _WIN_CLIP_IMG_LOCK:
+        _WIN_CLIP_IMG_CACHE.update({"seq": new_seq, "data": prev_data, "mime": prev_mime, "w": w, "h": h})
+    return {"ok": True, "width": w, "height": h, "size": len(png_data), "image_seq": new_seq, "source": "pc"}
+
+
+def _read_win_clipboard_sync() -> str:
+    return str(_win_clipboard_state_sync().get("text") or "")
 
 
 def _write_win_clipboard_sync(text: str) -> None:
@@ -5570,10 +7383,16 @@ async def api_delete(
     deleted: list[str] = []
     failed: list[str] = []
 
+    cloud_recycle = False
+    cloud_trash_ids: list[str] = []
     if cloud_paths:
         res = await _cloud_json("POST", "/api/delete", json_body={"paths": [_cloud_rel(p) for p in cloud_paths]})
         deleted.extend(res.get("deleted") or [])
         failed.extend(res.get("failed") or [])
+        cloud_recycle = bool(res.get("recycle_bin"))
+        cloud_trash_ids = list(res.get("trash_ids") or [])
+        if any("/摄影画廊/" in f"/{_cloud_rel(p)}/" or _cloud_rel(p).startswith("摄影画廊/") for p in cloud_paths):
+            _invalidate_local_gallery_cache()
 
     last_parent = ""
     for raw_p in pc_paths:
@@ -5586,7 +7405,7 @@ async def api_delete(
             failed.append(f"{Path(raw_p).name}（{getattr(e, 'detail', None) or e}）")
 
     if deleted:
-        where = "回收站" if pc_paths and not cloud_paths else ("云端空间" if cloud_paths and not pc_paths else "回收站/云端")
+        where = "回收站" if pc_paths and not cloud_paths else ("云端回收站" if (cloud_paths and not pc_paths and cloud_recycle) else ("云端空间" if cloud_paths and not pc_paths else "回收站/云端"))
         preview = "、".join(deleted[:2]) + (f" 等 {len(deleted)} 项" if len(deleted) > 2 else "")
         _record_activity(
             "manage",
@@ -5596,7 +7415,36 @@ async def api_delete(
             status="warn" if failed else "ok",
             extra={"failed": failed} if failed else None,
         )
-    return {"ok": True, "deleted": deleted, "failed": failed, "recycle_bin": bool(pc_paths)}
+    return {"ok": True, "deleted": deleted, "failed": failed, "recycle_bin": bool(pc_paths) or cloud_recycle, "trash_ids": cloud_trash_ids}
+
+
+@app.get("/api/cloud/trash")
+async def api_cloud_trash_list(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    return await _cloud_json("GET", "/api/cloud/trash")
+
+
+@app.post("/api/cloud/trash/restore")
+async def api_cloud_trash_restore(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    res = await _cloud_json("POST", "/api/cloud/trash/restore", json_body=body if isinstance(body, dict) else {})
+    if any(isinstance(x, dict) and x.get("is_gallery") for x in (res.get("restored") or [])):
+        _invalidate_local_gallery_cache()
+    return res
+
+
+@app.post("/api/cloud/trash/purge")
+async def api_cloud_trash_purge(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    body = await request.json()
+    return await _cloud_json("POST", "/api/cloud/trash/purge", json_body=body if isinstance(body, dict) else {})
 
 
 @app.post("/api/transfer")
@@ -5707,8 +7555,7 @@ async def api_transfer(
 @app.get("/api/clipboard")
 async def api_get_clipboard(pcfileweb_session: str | None = Cookie(default=None)) -> dict[str, Any]:
     _require_auth(pcfileweb_session)
-    txt = await asyncio.to_thread(_read_win_clipboard_sync)
-    return {"ok": True, "text": txt, "length": len(txt), "source": "pc"}
+    return await asyncio.to_thread(_win_clipboard_state_sync)
 
 
 @app.post("/api/clipboard")
@@ -5722,6 +7569,48 @@ async def api_set_clipboard(
         raise HTTPException(status_code=400, detail="剪贴板内容最多 64KB")
     await asyncio.to_thread(_write_win_clipboard_sync, txt)
     return {"ok": True, "length": len(txt), "source": "pc"}
+
+
+@app.get("/api/clipboard/image")
+async def api_get_clipboard_image(pcfileweb_session: str | None = Cookie(default=None)) -> Response:
+    _require_auth(pcfileweb_session)
+    try:
+        data, mime, w, h, seq = await asyncio.to_thread(_read_win_clipboard_image_sync)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="电脑剪贴板当前没有图片")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"读取电脑剪贴板图片失败：{e}")
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Clip-Width": str(w),
+            "X-Clip-Height": str(h),
+            "X-Clip-Seq": str(seq),
+        },
+    )
+
+
+@app.post("/api/clipboard/image")
+async def api_set_clipboard_image(
+    request: Request,
+    pcfileweb_session: str | None = Cookie(default=None),
+) -> dict[str, Any]:
+    _require_auth(pcfileweb_session)
+    clen = int(request.headers.get("content-length") or "0")
+    if clen > _MAX_CLIPBOARD_IMG_BYTES:
+        raise HTTPException(status_code=413, detail="图片不能超过 20MB")
+    raw = await request.body()
+    if not raw or len(raw) > _MAX_CLIPBOARD_IMG_BYTES:
+        raise HTTPException(status_code=400, detail="图片为空或超过 20MB 限制")
+    try:
+        res = await asyncio.to_thread(_write_win_clipboard_image_sync, raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"写入电脑剪贴板图片失败：{e}")
+    return res
 
 
 @app.post("/api/upload")

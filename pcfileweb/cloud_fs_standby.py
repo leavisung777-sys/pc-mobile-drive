@@ -4,7 +4,9 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import mimetypes
+from operator import mul
 import os
 import re
 import secrets
@@ -104,9 +106,9 @@ MAX_TOTAL_CHUNKS = 2048
 RAW_IMAGE_EXTS = {".nef", ".dng", ".arw", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef"}
 GALLERY_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".avif"} | RAW_IMAGE_EXTS
 
-SW_JS_BYTES = r"""const SHELL_CACHE = 'pcmd-shell-v1';
+SW_JS_BYTES = r"""const SHELL_CACHE = 'pcmd-shell-v2';
 const THUMB_CACHE = 'pcmd-thumbs-v1';
-const MAX_THUMBS = 220;
+const MAX_THUMBS = 600;
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -416,6 +418,35 @@ def _read_raw_embedded_jpeg(fpath: Path) -> tuple[bytes | None, int]:
         return None, 1
 
 
+def _clean_exif_str(val) -> str:
+    return str(val or "").replace("\x00", "").strip()
+
+
+def _extract_xmp_create_date(im) -> str:
+    try:
+        xmp_raw = im.info.get("xmp") or im.info.get("XML:com.adobe.xmp") or b""
+        if isinstance(xmp_raw, str):
+            xmp_raw = xmp_raw.encode("utf-8", errors="ignore")
+        if not xmp_raw and hasattr(im, "applist"):
+            for seg, payload in getattr(im, "applist", []) or []:
+                if seg == "APP1" and isinstance(payload, (bytes, bytearray)) and b"http://ns.adobe.com/xap/1.0/" in payload[:64]:
+                    xmp_raw = bytes(payload)
+                    break
+        if xmp_raw:
+            for pat in (
+                rb'exif:DateTimeOriginal=["\'](\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+                rb'<exif:DateTimeOriginal>(\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+                rb'xmp:CreateDate=["\'](\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+                rb'<xmp:CreateDate>(\d{4}[-:]\d{2}[-:]\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)',
+            ):
+                m = re.search(pat, xmp_raw)
+                if m:
+                    return m.group(1).decode("ascii", errors="ignore").replace("T", " ").replace("-", ":")
+    except Exception:
+        pass
+    return ""
+
+
 def _extract_gallery_meta(fpath: Path) -> tuple[int, int, dict]:
     w, h = 0, 0
     ex: dict = {}
@@ -449,8 +480,8 @@ def _extract_gallery_meta(fpath: Path) -> tuple[int, int, dict]:
             if orient in (5, 6, 7, 8):
                 w, h = h, w
             if raw_exif:
-                make = str(raw_exif.get(271) or "").strip().strip("\x00")
-                model = str(raw_exif.get(272) or "").strip().strip("\x00")
+                make = _clean_exif_str(raw_exif.get(271))
+                model = _clean_exif_str(raw_exif.get(272))
                 if make:
                     ex["make"] = make
                 if model:
@@ -460,15 +491,22 @@ def _extract_gallery_meta(fpath: Path) -> tuple[int, int, dict]:
                     sub = raw_exif.get_ifd(0x8769) or {}
                 except Exception:
                     sub = {}
-                dt = str(
-                    sub.get(36867) or sub.get(36868) or raw_exif.get(36867) or raw_exif.get(306) or ""
-                ).strip().strip("\x00")
+                exif_dto = _clean_exif_str(
+                    sub.get(36867)
+                    or sub.get(36868)
+                    or raw_exif.get(36867)
+                )
+                xmp_dt = _extract_xmp_create_date(im)
+                if exif_dto and xmp_dt and xmp_dt[:19] < exif_dto[:19] and xmp_dt[:4] >= "2000":
+                    dt = xmp_dt
+                else:
+                    dt = exif_dto or xmp_dt or _clean_exif_str(raw_exif.get(306))
                 if dt:
                     ex["taken_at"] = dt[:10].replace(":", ".")
                     if len(dt) >= 16 and dt[10:11] in (" ", "T"):
                         ex["taken_time"] = dt[11:16]
                     ex["taken_full"] = dt[:19].replace(":", ".", 2).replace("T", " ")
-                lens = str(sub.get(42036) or "").strip().strip("\x00")
+                lens = _clean_exif_str(sub.get(42036))
                 if lens:
                     ex["lens"] = lens
                 fl = _rat_to_float(sub.get(37386))
@@ -640,7 +678,7 @@ def _resolve_gallery_photo(raw_rel: str) -> tuple[Path, str]:
 
 
 def _compute_gallery_vfp(fpath: Path, st=None) -> dict | None:
-    """Compute lightweight 128-bit dual dHash + 4x4 RGB layout from cached thumb (~1.5ms) or source."""
+    """Compute compact aspect-preserving 20px RGB fingerprint (v2) for crop- & tone-resilient ZNCC matching."""
     try:
         from PIL import Image, ImageOps
 
@@ -662,25 +700,13 @@ def _compute_gallery_vfp(fpath: Path, st=None) -> dict | None:
                     pass
                 im = ImageOps.exif_transpose(im)
             rgb_im = im.convert("RGB")
-            gray = rgb_im.convert("L")
-            # Horizontal dHash (9x8 -> 64 bits)
-            gh = list(gray.resize((9, 8), Image.Resampling.BILINEAR).getdata())
-            dh = 0
-            for r in range(8):
-                base = r * 9
-                for c in range(8):
-                    dh = (dh << 1) | (1 if gh[base + c] > gh[base + c + 1] else 0)
-            # Vertical dHash (8x9 -> 64 bits)
-            gv = list(gray.resize((8, 9), Image.Resampling.BILINEAR).getdata())
-            dv = 0
-            for r in range(8):
-                row0, row1 = r * 8, (r + 1) * 8
-                for c in range(8):
-                    dv = (dv << 1) | (1 if gv[row0 + c] > gv[row1 + c] else 0)
-            # 4x4 RGB color layout (48 ints)
-            small_rgb = list(rgb_im.resize((4, 4), Image.Resampling.BILINEAR).getdata())
-            flat_rgb = [int(ch) for px in small_rgb for ch in px[:3]]
-            return {"dh": f"{dh:016x}", "dv": f"{dv:016x}", "rgb": flat_rgb}
+            ow, oh = rgb_im.size
+            sc = 20.0 / max(ow, oh, 1)
+            cw = max(8, int(round(ow * sc)))
+            ch = max(8, int(round(oh * sc)))
+            small = rgb_im.resize((cw, ch), Image.Resampling.BILINEAR)
+            b64 = base64.b64encode(small.tobytes()).decode("ascii")
+            return {"v": 2, "w": cw, "h": ch, "rgb": b64}
     except Exception:
         return None
 
@@ -693,33 +719,199 @@ def _has_real_exif(ex: dict | None) -> bool:
 
 def _clean_stem_token(name: str) -> str:
     s = Path(name or "").stem.lower().strip()
-    s = re.sub(r"[\s_-]*(copy|副本|修图|ps|edit|final|\(\d+\))+$", "", s).strip()
+    s = re.sub(r"\s*\(\d+\)\s*$", "", s).strip()
+    s = re.sub(r"[\s_-]*(copy|副本|修图|ps|edit|final|v\d+)+$", "", s, flags=re.I).strip()
     return s
+
+
+def _vfp2_decode_planes(v: dict) -> tuple[int, int, list[float], list[float], list[float]] | None:
+    try:
+        cw = int(v.get("w") or 0)
+        ch = int(v.get("h") or 0)
+        raw = base64.b64decode(v["rgb"])
+        n = cw * ch
+        if n <= 0 or len(raw) != n * 3:
+            return None
+        lum_raw = [0.0] * n
+        cb = [0.0] * n
+        cr = [0.0] * n
+        for i in range(n):
+            r = raw[i * 3]
+            g = raw[i * 3 + 1]
+            b = raw[i * 3 + 2]
+            lr = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            lum_raw[i] = lr
+            cb[i] = b - lr
+            cr[i] = r - lr
+        return cw, ch, lum_raw, cb, cr
+    except Exception:
+        return None
+
+
+def _zncc_vec(a: list[float], b: list[float]) -> float:
+    n = len(a)
+    if n < 8 or n != len(b):
+        return 0.0
+    ma = sum(a) / n
+    mb = sum(b) / n
+    da = [x - ma for x in a]
+    db = [y - mb for y in b]
+    na = math.sqrt(sum(map(mul, da, da)))
+    nb = math.sqrt(sum(map(mul, db, db)))
+    if na < 1e-5 or nb < 1e-5:
+        return 0.0
+    v = sum(map(mul, da, db)) / (na * nb)
+    return max(-1.0, min(1.0, v))
+
+
+def _resample_plane_bilinear(plane: list[float], sw: int, sh: int, x0: float, y0: float, rw: float, rh: float, dw: int, dh: int) -> list[float]:
+    out = [0.0] * (dw * dh)
+    max_x = sw - 1
+    max_y = sh - 1
+    for r in range(dh):
+        fy = y0 + (r + 0.5) * rh / dh - 0.5
+        if fy < 0.0:
+            fy = 0.0
+        elif fy > max_y:
+            fy = float(max_y)
+        iy0 = int(fy)
+        iy1 = iy0 + 1 if iy0 < max_y else max_y
+        wy = fy - iy0
+        wy0 = 1.0 - wy
+        r0 = iy0 * sw
+        r1 = iy1 * sw
+        rd = r * dw
+        for c in range(dw):
+            fx = x0 + (c + 0.5) * rw / dw - 0.5
+            if fx < 0.0:
+                fx = 0.0
+            elif fx > max_x:
+                fx = float(max_x)
+            ix0 = int(fx)
+            ix1 = ix0 + 1 if ix0 < max_x else max_x
+            wx = fx - ix0
+            wx0 = 1.0 - wx
+            v0 = plane[r0 + ix0] * wx0 + plane[r0 + ix1] * wx
+            v1 = plane[r1 + ix0] * wx0 + plane[r1 + ix1] * wx
+            out[rd + c] = v0 * wy0 + v1 * wy
+    return out
+
+
+def _plane_struct_channels(lum_raw: list[float], w: int, h: int) -> tuple[list[float], list[float], list[float]]:
+    n = w * h
+    lum = [math.sqrt(max(0.0, v) + 4.0) for v in lum_raw]
+    gx = [0.0] * n
+    gy = [0.0] * n
+    for r in range(h):
+        ro = r * w
+        for c in range(1, w - 1):
+            gx[ro + c] = math.asinh((lum_raw[ro + c + 1] - lum_raw[ro + c - 1]) * 0.12)
+    for r in range(1, h - 1):
+        ru = (r - 1) * w
+        rm = r * w
+        rd = (r + 1) * w
+        for c in range(w):
+            gy[rm + c] = math.asinh((lum_raw[rd + c] - lum_raw[ru + c]) * 0.12)
+    return lum, gx, gy
+
+
+def _calibrate_cloud_zncc(raw_val: float) -> int:
+    v = max(0.0, min(1.0, float(raw_val)))
+    if v <= 0.42:
+        pct = (v / 0.42) * 45.0
+    elif v <= 0.55:
+        pct = 45.0 + ((v - 0.42) / 0.13) * 27.0
+    elif v <= 0.85:
+        pct = 72.0 + ((v - 0.55) / 0.30) * 23.0
+    else:
+        pct = 95.0 + ((v - 0.85) / 0.15) * 4.0
+    return max(0, min(99, int(round(pct))))
 
 
 def _vfp_similarity(v1: dict | None, v2: dict | None, name1: str = "", name2: str = "", w1: int = 0, h1: int = 0, w2: int = 0, h2: int = 0) -> int:
     if not v1 or not v2:
         return 0
     try:
+        s1 = _clean_stem_token(name1)
+        s2 = _clean_stem_token(name2)
+        name_hit = bool(s1 and s2 and (s1 == s2 or (len(s1) >= 5 and len(s2) >= 5 and (s1 in s2 or s2 in s1))))
+
+        if v1.get("v") == 2 and v2.get("v") == 2:
+            d1 = _vfp2_decode_planes(v1)
+            d2 = _vfp2_decode_planes(v2)
+            if not d1 or not d2:
+                return 96 if name_hit else 0
+            cw1, ch1, lr1, cb1, cr1 = d1
+            cw2, ch2, lr2, cb2, cr2 = d2
+
+            gw, gh = (16, 11) if cw1 >= ch1 else (11, 16)
+            best_raw = -1.0
+
+            def _eval_pair(a_box, b_box, col_w=0.10, bias=0.0):
+                ax, ay, aw, ah = a_box
+                bx, by, bw, bh = b_box
+                r1 = _resample_plane_bilinear(lr1, cw1, ch1, ax, ay, aw, ah, gw, gh)
+                r2 = _resample_plane_bilinear(lr2, cw2, ch2, bx, by, bw, bh, gw, gh)
+                l1, gx1, gy1 = _plane_struct_channels(r1, gw, gh)
+                l2, gx2, gy2 = _plane_struct_channels(r2, gw, gh)
+                pcb1 = _resample_plane_bilinear(cb1, cw1, ch1, ax, ay, aw, ah, gw, gh)
+                pcb2 = _resample_plane_bilinear(cb2, cw2, ch2, bx, by, bw, bh, gw, gh)
+                pcr1 = _resample_plane_bilinear(cr1, cw1, ch1, ax, ay, aw, ah, gw, gh)
+                pcr2 = _resample_plane_bilinear(cr2, cw2, ch2, bx, by, bw, bh, gw, gh)
+                zl = _zncc_vec(l1, l2)
+                zx = _zncc_vec(gx1, gx2)
+                zy = _zncc_vec(gy1, gy2)
+                zc = 0.5 * (max(0.0, _zncc_vec(pcb1, pcb2)) + max(0.0, _zncc_vec(pcr1, pcr2)))
+                return (0.28 * zl + 0.31 * zx + 0.31 * zy + col_w * zc) + bias
+
+            # 1. Full frame
+            best_raw = max(best_raw, _eval_pair((0, 0, cw1, ch1), (0, 0, cw2, ch2)))
+
+            # 2. Aspect-preserving 5-step slide alignment (handles 16:9 <-> 3:2 & vertical crop from landscape!)
+            ar1 = cw1 / max(ch1, 1)
+            ar2 = cw2 / max(ch2, 1)
+            if abs(ar1 - ar2) > 0.08:
+                if ar1 > ar2:
+                    sub_h = cw2 / ar1
+                    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+                        oy = max(0.0, (ch2 - sub_h) * frac)
+                        best_raw = max(best_raw, _eval_pair((0, 0, cw1, ch1), (0, oy, cw2, sub_h)))
+                else:
+                    sub_w = ch2 * ar1
+                    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+                        ox = max(0.0, (cw2 - sub_w) * frac)
+                        best_raw = max(best_raw, _eval_pair((0, 0, cw1, ch1), (ox, 0, sub_w, ch2)))
+
+            # 3. Zoomed-in center 76% crop (either direction)
+            best_raw = max(
+                best_raw,
+                _eval_pair((0, 0, cw1, ch1), (cw2 * 0.12, ch2 * 0.12, cw2 * 0.76, ch2 * 0.76), bias=-0.02),
+                _eval_pair((cw1 * 0.12, ch1 * 0.12, cw1 * 0.76, ch1 * 0.76), (0, 0, cw2, ch2), bias=-0.02),
+            )
+
+            # 4. Middle horizontal band & bottom-60% band (tolerates sky replacement + fake water reflection)
+            if best_raw < 0.60:
+                best_raw = max(
+                    best_raw,
+                    _eval_pair((0, ch1 * 0.22, cw1, ch1 * 0.44), (0, ch2 * 0.22, cw2, ch2 * 0.44), bias=-0.08),
+                    _eval_pair((0, ch1 * 0.40, cw1, ch1 * 0.60), (0, ch2 * 0.40, cw2, ch2 * 0.60), bias=-0.07),
+                )
+
+            sc = _calibrate_cloud_zncc(best_raw)
+            if name_hit:
+                sc = max(sc, 96 if s1 == s2 else 92)
+            return sc
+
+        # Legacy v1 fallback
         dh_dist = (int(v1["dh"], 16) ^ int(v2["dh"], 16)).bit_count()
         dv_dist = (int(v1["dv"], 16) ^ int(v2["dv"], 16)).bit_count()
         struct_sim = (128.0 - dh_dist - dv_dist) / 128.0
         rgb1 = v1.get("rgb") or []
         rgb2 = v2.get("rgb") or []
-        if len(rgb1) == 48 and len(rgb2) == 48:
-            color_sim = 1.0 - (sum(abs(a - b) for a, b in zip(rgb1, rgb2)) / (48.0 * 255.0))
-        else:
-            color_sim = struct_sim
+        color_sim = (1.0 - (sum(abs(a - b) for a, b in zip(rgb1, rgb2)) / (48.0 * 255.0))) if (len(rgb1) == 48 and len(rgb2) == 48) else struct_sim
         score = struct_sim * 0.68 + color_sim * 0.32
-        if w1 > 0 and h1 > 0 and w2 > 0 and h2 > 0:
-            r1 = w1 / h1
-            r2 = w2 / h2
-            if (r1 > 1.1 and r2 < 0.9) or (r1 < 0.9 and r2 > 1.1):
-                score -= 0.12
-        s1 = _clean_stem_token(name1)
-        s2 = _clean_stem_token(name2)
-        if s1 and s2 and (s1 == s2 or (len(s1) >= 4 and len(s2) >= 4 and (s1 in s2 or s2 in s1))):
-            score += 0.16
+        if name_hit:
+            score += 0.18
         return max(0, min(100, int(round(score * 100))))
     except Exception:
         return 0
@@ -736,7 +928,7 @@ def _ensure_gallery_vfps(photos: list[dict], only_rels: set[str] | None = None) 
             if only_rels is not None and rel not in only_rels:
                 continue
             c = cache.get(rel)
-            if isinstance(c, dict) and isinstance(c.get("vfp"), dict) and c["vfp"].get("dh"):
+            if isinstance(c, dict) and isinstance(c.get("vfp"), dict) and c["vfp"].get("v") == 2 and c["vfp"].get("rgb"):
                 vfps[rel] = c["vfp"]
                 continue
             fp = gal_root / rel
@@ -780,7 +972,7 @@ def _find_similar_exif_matches(target_rel: str, limit: int = 6) -> list[dict]:
             tgt.get("width", 0), tgt.get("height", 0),
             p.get("width", 0), p.get("height", 0),
         )
-        tag = "🎯 几乎同图" if sc >= 86 else ("✨ 高度相似" if sc >= 74 else "📷 场景相近")
+        tag = "🎯 精准同图" if sc >= 85 else ("✨ 高度相似" if sc >= 70 else ("📷 场景相近" if sc >= 52 else "⚠️ 弱参考"))
         scored.append({
             "rel": p["rel"],
             "name": p["name"],
@@ -792,11 +984,32 @@ def _find_similar_exif_matches(target_rel: str, limit: int = 6) -> list[dict]:
             "exif": p.get("exif") or {},
         })
     scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored[: max(1, min(int(limit or 6), 20))]
+    # Prefer confident hits (>=52%); if none pass, still return top 3 honestly labeled as 弱参考
+    good = [x for x in scored if x["score"] >= 52]
+    lim = max(1, min(int(limit or 6), 20))
+    return (good if good else scored[:3])[:lim]
+
+
+_thumb_decode_sem = threading.Semaphore(2)
+_thumb_inflight_guard = threading.Lock()
+_thumb_inflight_locks: dict[str, threading.Lock] = {}
+
+
+def _quantize_gallery_w(width: int) -> int:
+    w = int(width or 480)
+    if w <= 220:
+        return 180
+    if w <= 680:
+        return 480
+    if w <= 1350:
+        return 1280
+    if w <= 1900:
+        return 1800
+    return 2048
 
 
 def _build_gallery_thumb(fpath: Path, width: int) -> tuple[bytes, str]:
-    w_clamped = max(120, min(int(width or 480), 2048))
+    w_clamped = _quantize_gallery_w(width)
     st = fpath.stat()
     key = hashlib.sha1(f"{fpath}:{st.st_mtime_ns}:{st.st_size}:{w_clamped}".encode("utf-8")).hexdigest()
     ram_hit = _thumb_ram_get(key)
@@ -804,54 +1017,77 @@ def _build_gallery_thumb(fpath: Path, width: int) -> tuple[bytes, str]:
         return ram_hit
     GALLERY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cached = GALLERY_CACHE_DIR / f"{key}.webp"
-    if cached.is_file():
+    if cached.is_file() and cached.stat().st_size > 0:
         data = cached.read_bytes()
         _thumb_ram_put(key, data, "image/webp")
         return data, "image/webp"
-    try:
-        from PIL import Image, ImageOps
 
-        is_raw = fpath.suffix.lower() in RAW_IMAGE_EXTS
-        raw_ori = 1
-        if is_raw:
-            jpg_bytes, raw_ori = _read_raw_embedded_jpeg(fpath)
-            if not jpg_bytes:
-                raise RuntimeError("No embedded RAW preview")
-            im_ctx = Image.open(io.BytesIO(jpg_bytes))
-        else:
-            im_ctx = Image.open(fpath)
+    # Singleflight per key: identical concurrent requests wait once instead of double-decoding giant PNGs
+    with _thumb_inflight_guard:
+        klock = _thumb_inflight_locks.get(key)
+        if klock is None:
+            klock = threading.Lock()
+            _thumb_inflight_locks[key] = klock
 
-        with im_ctx as im:
+    with klock:
+        ram_hit = _thumb_ram_get(key)
+        if ram_hit is not None:
+            return ram_hit
+        if cached.is_file() and cached.stat().st_size > 0:
+            data = cached.read_bytes()
+            _thumb_ram_put(key, data, "image/webp")
+            return data, "image/webp"
+        try:
+            with _thumb_decode_sem:
+                from PIL import Image, ImageOps
+
+                is_raw = fpath.suffix.lower() in RAW_IMAGE_EXTS
+                raw_ori = 1
+                if is_raw:
+                    jpg_bytes, raw_ori = _read_raw_embedded_jpeg(fpath)
+                    if not jpg_bytes:
+                        raise RuntimeError("No embedded RAW preview")
+                    im_ctx = Image.open(io.BytesIO(jpg_bytes))
+                else:
+                    im_ctx = Image.open(fpath)
+
+                with im_ctx as im:
+                    try:
+                        if getattr(im, "format", "") == "JPEG":
+                            draft_dim = w_clamped if w_clamped <= 480 else w_clamped * 2
+                            im.draft("RGB", (draft_dim, draft_dim))
+                    except Exception:
+                        pass
+                    j_ex = im.getexif()
+                    j_ori = int(j_ex.get(274, 1)) if j_ex else 1
+                    if j_ori != 1:
+                        im = ImageOps.exif_transpose(im)
+                    elif is_raw and raw_ori != 1:
+                        im = _apply_pil_orientation(im, raw_ori)
+                    if im.mode not in ("RGB", "RGBA"):
+                        im = im.convert("RGB")
+                    if im.width > w_clamped or im.height > w_clamped:
+                        resample = Image.Resampling.BICUBIC if w_clamped <= 480 else Image.Resampling.LANCZOS
+                        im.thumbnail((w_clamped, w_clamped), resample)
+                    buf = io.BytesIO()
+                    q = 74 if w_clamped <= 240 else (78 if w_clamped <= 520 else 83)
+                    im.save(buf, format="WEBP", quality=q, method=1)
+                    out = buf.getvalue()
             try:
-                if getattr(im, "format", "") == "JPEG":
-                    draft_dim = w_clamped if w_clamped <= 480 else w_clamped * 2
-                    im.draft("RGB", (draft_dim, draft_dim))
-            except Exception:
-                pass
-            j_ex = im.getexif()
-            j_ori = int(j_ex.get(274, 1)) if j_ex else 1
-            if j_ori != 1:
-                im = ImageOps.exif_transpose(im)
-            elif is_raw and raw_ori != 1:
-                im = _apply_pil_orientation(im, raw_ori)
-            if im.mode not in ("RGB", "RGBA"):
-                im = im.convert("RGB")
-            if im.width > w_clamped or im.height > w_clamped:
-                resample = Image.Resampling.BICUBIC if w_clamped <= 480 else Image.Resampling.LANCZOS
-                im.thumbnail((w_clamped, w_clamped), resample)
-            buf = io.BytesIO()
-            q = 74 if w_clamped <= 240 else (78 if w_clamped <= 520 else 83)
-            im.save(buf, format="WEBP", quality=q, method=1)
-            out = buf.getvalue()
-            try:
-                cached.write_bytes(out)
+                tmp_p = GALLERY_CACHE_DIR / f"{key}_{secrets.token_hex(4)}.tmp"
+                tmp_p.write_bytes(out)
+                os.replace(str(tmp_p), str(cached))
             except OSError:
                 pass
             _thumb_ram_put(key, out, "image/webp")
             return out, "image/webp"
-    except Exception:
-        ctype = mimetypes.guess_type(str(fpath))[0] or "image/jpeg"
-        return fpath.read_bytes(), ctype
+        except Exception:
+            ctype = mimetypes.guess_type(str(fpath))[0] or "image/jpeg"
+            return fpath.read_bytes(), ctype
+        finally:
+            with _thumb_inflight_guard:
+                if _thumb_inflight_locks.get(key) is klock and len(_thumb_inflight_locks) > 512:
+                    _thumb_inflight_locks.pop(key, None)
 
 
 def _prewarm_gallery_files(paths: list[Path]) -> None:
@@ -1141,6 +1377,334 @@ _dl_tickets: dict[str, dict] = {}
 _start_ts = time.time()
 _start_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 CLIPBOARD_PATH = WEB_DIR / "cloud_clipboard.json"
+CLIPBOARD_IMG_PATH = WEB_DIR / "cloud_clipboard.png"
+MAX_CLIPBOARD_IMG_BYTES = 20 * 1024 * 1024
+TRASH_DIR = ROOT / ".trash"
+TRASH_INDEX_PATH = TRASH_DIR / "index.json"
+TRASH_EXPIRE_SECONDS = 7 * 24 * 3600
+_trash_lock = threading.RLock()
+_last_trash_purge_ts = 0.0
+
+
+def _validate_trash_id(tid: str) -> str:
+    s = (tid or "").strip().lower()
+    if not re.fullmatch(r"[0-9]{9,14}_[0-9a-f]{8}", s):
+        raise ValueError("无效的回收站项目 ID")
+    return s
+
+
+def _calc_path_size_fast(p: Path) -> int:
+    try:
+        if p.is_file() or p.is_symlink():
+            return int(p.stat().st_size)
+        tot = 0
+        cnt = 0
+        for root_s, _, files in os.walk(p):
+            for fn in files:
+                cnt += 1
+                if cnt > 2000:
+                    return tot
+                try:
+                    tot += int((Path(root_s) / fn).stat().st_size)
+                except OSError:
+                    pass
+        return tot
+    except OSError:
+        return 0
+
+
+def _load_trash_index() -> list[dict]:
+    if not TRASH_INDEX_PATH.is_file():
+        return []
+    try:
+        d = json.loads(TRASH_INDEX_PATH.read_text(encoding="utf-8"))
+        items = d.get("items") if isinstance(d, dict) else d
+        return [x for x in items if isinstance(x, dict) and x.get("id")] if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def _save_trash_index(items: list[dict]) -> None:
+    TRASH_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = TRASH_DIR / "index.json.tmp"
+    tmp.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(str(tmp), str(TRASH_INDEX_PATH))
+
+
+def _remove_fs_entry(p: Path) -> None:
+    if not p.exists() and not p.is_symlink():
+        return
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p, ignore_errors=True)
+    else:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def _purge_expired_trash(force: bool = False) -> int:
+    global _last_trash_purge_ts
+    now = time.time()
+    if not force and (now - _last_trash_purge_ts) < 600:
+        return 0
+    with _trash_lock:
+        _last_trash_purge_ts = now
+        items = _load_trash_index()
+        kept: list[dict] = []
+        purged = 0
+        changed = False
+        for it in items:
+            tid = str(it.get("id") or "")
+            try:
+                _validate_trash_id(tid)
+            except ValueError:
+                changed = True
+                continue
+            payload = TRASH_DIR / tid
+            del_at = float(it.get("deleted_at") or 0)
+            if not payload.exists() and not payload.is_symlink():
+                changed = True
+                continue
+            if del_at > 0 and (now - del_at) > TRASH_EXPIRE_SECONDS:
+                _remove_fs_entry(payload)
+                purged += 1
+                changed = True
+                continue
+            kept.append(it)
+        if changed:
+            _save_trash_index(kept)
+        return purged
+
+
+def _move_to_cloud_trash(
+    src: Path,
+    orig_rel: str,
+    gallery_rel: str = "",
+    gallery_meta_item: dict | None = None,
+    was_cover: bool = False,
+) -> dict:
+    with _trash_lock:
+        TRASH_DIR.mkdir(parents=True, exist_ok=True)
+        now_i = int(time.time())
+        tid = f"{now_i}_{secrets.token_hex(4)}"
+        dest = TRASH_DIR / tid
+        is_dir = src.is_dir()
+        sz = _calc_path_size_fast(src)
+        shutil.move(str(src), str(dest))
+        rec = {
+            "id": tid,
+            "name": src.name,
+            "orig_rel": orig_rel.strip("/"),
+            "is_dir": is_dir,
+            "is_gallery": bool(gallery_rel or orig_rel.startswith("摄影画廊/")),
+            "gallery_rel": gallery_rel,
+            "gallery_meta": gallery_meta_item if isinstance(gallery_meta_item, dict) and gallery_meta_item else None,
+            "was_cover": bool(was_cover),
+            "size": sz,
+            "deleted_at": now_i,
+        }
+        items = _load_trash_index()
+        items.insert(0, rec)
+        _save_trash_index(items)
+        return rec
+
+
+def _list_cloud_trash() -> dict:
+    _purge_expired_trash(force=True)
+    now = int(time.time())
+    with _trash_lock:
+        items = _load_trash_index()
+    out: list[dict] = []
+    tot_bytes = 0
+    for it in items:
+        del_at = int(it.get("deleted_at") or now)
+        exp_at = del_at + TRASH_EXPIRE_SECONDS
+        rem_sec = max(0, exp_at - now)
+        days_left = max(1, int((rem_sec + 86399) // 86400)) if rem_sec > 0 else 0
+        sz = int(it.get("size") or 0)
+        tot_bytes += sz
+        out.append({
+            "id": it["id"],
+            "name": it.get("name") or it["id"],
+            "orig_rel": it.get("orig_rel") or "",
+            "is_dir": bool(it.get("is_dir")),
+            "is_gallery": bool(it.get("is_gallery")),
+            "has_gallery_meta": bool(it.get("gallery_meta")),
+            "size": sz,
+            "deleted_at": del_at,
+            "expires_at": exp_at,
+            "days_left": days_left,
+        })
+    return {
+        "ok": True,
+        "items": out,
+        "total_count": len(out),
+        "total_bytes": tot_bytes,
+        "retention_days": 7,
+    }
+
+
+def _restore_cloud_trash(ids: list[str]) -> dict:
+    restored: list[dict] = []
+    failed: list[str] = []
+    gal_touched = False
+    id_set = set()
+    for raw_id in (ids or [])[:200]:
+        try:
+            id_set.add(_validate_trash_id(str(raw_id)))
+        except ValueError:
+            failed.append(f"{raw_id}（无效 ID）")
+    if not id_set:
+        return {"ok": True, "restored": [], "failed": failed}
+
+    with _trash_lock:
+        items = _load_trash_index()
+        remaining: list[dict] = []
+        for it in items:
+            tid = str(it.get("id") or "")
+            if tid not in id_set:
+                remaining.append(it)
+                continue
+            payload = TRASH_DIR / tid
+            if not payload.exists() and not payload.is_symlink():
+                failed.append(f"{it.get('name') or tid}（文件已不存在）")
+                continue
+            orig_rel = str(it.get("orig_rel") or it.get("name") or tid).strip("/")
+            try:
+                target, clean_rel = resolve_path(orig_rel)
+                if not clean_rel or target.resolve() == ROOT:
+                    raise ValueError("无效还原路径")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                final_target = target
+                final_rel = clean_rel
+                if final_target.exists():
+                    stem = target.stem if not it.get("is_dir") else target.name
+                    suf = target.suffix if not it.get("is_dir") else ""
+                    idx = 1
+                    while final_target.exists():
+                        cand_name = f"{stem} (已还原 {idx}){suf}"
+                        final_target = target.parent / cand_name
+                        idx += 1
+                    final_rel = str(final_target.relative_to(ROOT)).replace("\\", "/")
+                shutil.move(str(payload), str(final_target))
+                if it.get("is_gallery") or final_rel.startswith("摄影画廊/"):
+                    gal_touched = True
+                    g_rel = final_rel[len("摄影画廊/"):] if final_rel.startswith("摄影画廊/") else str(it.get("gallery_rel") or "")
+                    g_meta = it.get("gallery_meta")
+                    if g_rel and (isinstance(g_meta, dict) or it.get("was_cover")):
+                        with _gallery_lock:
+                            meta = _load_gallery_meta()
+                            if isinstance(g_meta, dict) and g_meta:
+                                meta.setdefault("items", {})[g_rel] = g_meta
+                            if it.get("was_cover") and not meta.get("cover_rel"):
+                                meta["cover_rel"] = g_rel
+                            _save_gallery_meta(meta)
+                restored.append({"id": tid, "name": final_target.name, "rel": final_rel, "is_gallery": bool(it.get("is_gallery"))})
+            except Exception as e:
+                failed.append(f"{it.get('name') or tid}（{e}）")
+                remaining.append(it)
+        _save_trash_index(remaining)
+    if gal_touched:
+        _invalidate_gallery_cache()
+    if restored:
+        _record_activity("manage", f"云端回收站还原 {len(restored)} 项", "cloud://", path="cloud://")
+    return {"ok": True, "restored": restored, "failed": failed}
+
+
+def _purge_cloud_trash(ids: list[str], empty_all: bool = False) -> dict:
+    purged = 0
+    with _trash_lock:
+        items = _load_trash_index()
+        if empty_all:
+            for it in items:
+                tid = str(it.get("id") or "")
+                try:
+                    _validate_trash_id(tid)
+                    _remove_fs_entry(TRASH_DIR / tid)
+                    purged += 1
+                except ValueError:
+                    pass
+            # Also sweep any orphaned files inside .trash
+            if TRASH_DIR.is_dir():
+                for child in TRASH_DIR.iterdir():
+                    if child.name in ("index.json", "index.json.tmp"):
+                        continue
+                    _remove_fs_entry(child)
+            _save_trash_index([])
+        else:
+            id_set = set()
+            for raw_id in (ids or [])[:200]:
+                try:
+                    id_set.add(_validate_trash_id(str(raw_id)))
+                except ValueError:
+                    pass
+            remaining: list[dict] = []
+            for it in items:
+                tid = str(it.get("id") or "")
+                if tid in id_set:
+                    _remove_fs_entry(TRASH_DIR / tid)
+                    purged += 1
+                else:
+                    remaining.append(it)
+            _save_trash_index(remaining)
+    if purged:
+        _record_activity("manage", f"彻底清空云端回收站 {purged} 项", "cloud://", path="cloud://")
+    return {"ok": True, "purged": purged}
+
+
+def _read_cloud_clipboard_state() -> dict:
+    data = {}
+    if CLIPBOARD_PATH.is_file():
+        try:
+            d = json.loads(CLIPBOARD_PATH.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                data = d
+        except Exception:
+            data = {}
+    txt = str(data.get("text") or "")
+    has_img = CLIPBOARD_IMG_PATH.is_file() and CLIPBOARD_IMG_PATH.stat().st_size > 0
+    img_seq = int(CLIPBOARD_IMG_PATH.stat().st_mtime_ns // 1_000_000) if has_img else 0
+    img_size = int(CLIPBOARD_IMG_PATH.stat().st_size) if has_img else 0
+    return {
+        "ok": True,
+        "text": txt,
+        "length": len(txt),
+        "has_image": has_img,
+        "image_seq": img_seq,
+        "image_w": int(data.get("img_w") or 0) if has_img else 0,
+        "image_h": int(data.get("img_h") or 0) if has_img else 0,
+        "image_size": img_size,
+        "source": "cloud",
+    }
+
+
+def _save_cloud_clipboard_image(raw_bytes: bytes) -> dict:
+    from PIL import Image, ImageOps
+
+    if not raw_bytes or len(raw_bytes) > MAX_CLIPBOARD_IMG_BYTES:
+        raise ValueError("图片为空或超过 20MB 限制")
+    with Image.open(io.BytesIO(raw_bytes)) as im:
+        im = ImageOps.exif_transpose(im)
+        if max(im.size) > 3200:
+            im.thumbnail((3200, 3200), Image.Resampling.LANCZOS)
+        w, h = im.size
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        out_bytes = buf.getvalue()
+    CLIPBOARD_IMG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_p = CLIPBOARD_IMG_PATH.with_suffix(".png.tmp")
+    tmp_p.write_bytes(out_bytes)
+    os.replace(str(tmp_p), str(CLIPBOARD_IMG_PATH))
+    ts_i = int(time.time())
+    CLIPBOARD_PATH.write_text(
+        json.dumps({"text": "", "ts": ts_i, "img_w": w, "img_h": h, "img_size": len(out_bytes)}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    seq = int(CLIPBOARD_IMG_PATH.stat().st_mtime_ns // 1_000_000)
+    return {"ok": True, "width": w, "height": h, "size": len(out_bytes), "image_seq": seq, "source": "cloud"}
 
 
 def _cleanup_dl_tickets() -> None:
@@ -2098,8 +2662,8 @@ class CloudFSHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            if path_only == "/api/pc-gallery-sync/config":
-                self._send_json(200, {"ok": True, "pc_online": False})
+            if path_only in ("/api/pc-gallery-sync/config", "/api/pc-gallery-sync/find-original", "/api/pc-gallery-sync/sd-scan", "/api/pc-gallery-sync/sd-status"):
+                self._send_json(200, {"ok": True, "pc_online": False, "matches": [], "sources": [], "running": False})
                 return
 
             if path_only == "/api/info":
@@ -2409,13 +2973,19 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 return
 
             if path_only == "/api/clipboard":
-                txt = ""
-                if CLIPBOARD_PATH.is_file():
-                    try:
-                        txt = str(json.loads(CLIPBOARD_PATH.read_text(encoding="utf-8")).get("text") or "")
-                    except Exception:
-                        txt = ""
-                self._send_json(200, {"ok": True, "text": txt, "length": len(txt), "source": "cloud"})
+                self._send_json(200, _read_cloud_clipboard_state())
+                return
+
+            if path_only == "/api/clipboard/image":
+                if not CLIPBOARD_IMG_PATH.is_file():
+                    self._send_json(404, {"detail": "云端剪贴板当前没有图片"})
+                    return
+                raw = CLIPBOARD_IMG_PATH.read_bytes()
+                self._send_bytes(200, raw, "image/png", {"Cache-Control": "no-store"})
+                return
+
+            if path_only == "/api/cloud/trash":
+                self._send_json(200, _list_cloud_trash())
                 return
 
             if path_only == "/api/settings-info":
@@ -2629,7 +3199,9 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 if not raw_list:
                     self._send_json(400, {"detail": "未选择要删除的照片"})
                     return
+                permanent = bool(data.get("permanent"))
                 deleted = 0
+                trash_ids: list[str] = []
                 gal_root = GALLERY_DIR.resolve()
                 with _gallery_lock:
                     cache = _load_gallery_exif_cache()
@@ -2644,7 +3216,19 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                             continue
                         if target.is_file():
                             parent = target.parent
-                            target.unlink()
+                            saved_meta = dict(meta_items[rel]) if isinstance(meta_items.get(rel), dict) else None
+                            was_cov = (meta.get("cover_rel") == rel)
+                            if permanent:
+                                target.unlink()
+                            else:
+                                rec = _move_to_cloud_trash(
+                                    target,
+                                    f"摄影画廊/{rel}",
+                                    gallery_rel=rel,
+                                    gallery_meta_item=saved_meta,
+                                    was_cover=was_cov,
+                                )
+                                trash_ids.append(rec["id"])
                             deleted += 1
                             if rel in cache:
                                 cache.pop(rel, None)
@@ -2652,7 +3236,7 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                             if rel in meta_items:
                                 meta_items.pop(rel, None)
                                 meta_dirty = True
-                            if meta.get("cover_rel") == rel:
+                            if was_cov:
                                 meta["cover_rel"] = ""
                                 meta_dirty = True
                             # Remove empty album subfolder (never remove GALLERY_DIR itself)
@@ -2667,7 +3251,7 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                     if meta_dirty:
                         _save_gallery_meta(meta)
                 _invalidate_gallery_cache()
-                self._send_json(200, {"ok": True, "deleted": deleted})
+                self._send_json(200, {"ok": True, "deleted": deleted, "recycle_bin": not permanent, "trash_ids": trash_ids})
                 return
 
             if path_only == "/api/gallery/move":
@@ -2726,6 +3310,84 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "moved": moved, "album": clean_album or "默认画廊"})
                 return
 
+            if path_only == "/api/gallery/rename-album":
+                data = self._read_json_body()
+                raw_old = str(data.get("old_album") or "").strip()
+                raw_new = str(data.get("new_album") or "").strip()
+                if not raw_old or raw_old in ("默认画廊", "未分类", "ALL", "__STARRED__"):
+                    self._send_json(400, {"detail": "默认/系统分组不支持重命名"})
+                    return
+                if "/" in raw_old or "\\" in raw_old or raw_old in (".", ".."):
+                    self._send_json(400, {"detail": "无效的原影集名称"})
+                    return
+                clean_new = "".join("_" if c in '\\/:*?"<>|' else c for c in raw_new).strip().strip(".")
+                if not clean_new or clean_new in ("默认画廊", "未分类", "ALL", "__STARRED__", ".", ".."):
+                    self._send_json(400, {"detail": "请输入有效的新影集名称"})
+                    return
+                if clean_new == raw_old:
+                    self._send_json(200, {"ok": True, "old_album": raw_old, "new_album": clean_new, "moved": 0})
+                    return
+                gal_root = GALLERY_DIR.resolve()
+                src_dir = (gal_root / raw_old).resolve()
+                dest_dir = (gal_root / clean_new).resolve()
+                if src_dir.parent != gal_root or dest_dir.parent != gal_root or not src_dir.is_dir():
+                    self._send_json(404, {"detail": f"找不到影集：{raw_old}"})
+                    return
+                moved = 0
+                with _gallery_lock:
+                    cache = _load_gallery_exif_cache()
+                    meta = _load_gallery_meta()
+                    meta_items = meta.setdefault("items", {})
+                    cache_dirty = False
+                    meta_dirty = False
+                    if not dest_dir.exists():
+                        shutil.move(str(src_dir), str(dest_dir))
+                        old_prefix = f"{raw_old}/"
+                        new_prefix = f"{clean_new}/"
+                        for k in list(cache.keys()):
+                            if k.startswith(old_prefix):
+                                cache[new_prefix + k[len(old_prefix):]] = cache.pop(k)
+                                cache_dirty = True
+                        for k in list(meta_items.keys()):
+                            if k.startswith(old_prefix):
+                                meta_items[new_prefix + k[len(old_prefix):]] = meta_items.pop(k)
+                                meta_dirty = True
+                        if str(meta.get("cover_rel") or "").startswith(old_prefix):
+                            meta["cover_rel"] = new_prefix + str(meta["cover_rel"])[len(old_prefix):]
+                            meta_dirty = True
+                        moved = sum(1 for p in dest_dir.rglob("*") if p.is_file())
+                    else:
+                        # Safely merge into existing album without overwriting same-name photos
+                        for f in sorted(list(src_dir.rglob("*"))):
+                            if not f.is_file():
+                                continue
+                            old_rel = f.relative_to(gal_root).as_posix()
+                            rel_sub = f.relative_to(src_dir).parent
+                            target_sub = dest_dir / rel_sub
+                            target_sub.mkdir(parents=True, exist_ok=True)
+                            dest_f = _unique_dest(target_sub, f.name)
+                            shutil.move(str(f), str(dest_f))
+                            new_rel = dest_f.relative_to(gal_root).as_posix()
+                            moved += 1
+                            if old_rel in cache:
+                                cache[new_rel] = cache.pop(old_rel)
+                                cache_dirty = True
+                            if old_rel in meta_items:
+                                meta_items[new_rel] = meta_items.pop(old_rel)
+                                meta_dirty = True
+                            if meta.get("cover_rel") == old_rel:
+                                meta["cover_rel"] = new_rel
+                                meta_dirty = True
+                        shutil.rmtree(src_dir, ignore_errors=True)
+                    if cache_dirty:
+                        _save_gallery_exif_cache(cache)
+                    if meta_dirty:
+                        _save_gallery_meta(meta)
+                _invalidate_gallery_cache()
+                _record_activity("manage", f"影集重命名：{raw_old} → {clean_new}", "cloud://摄影画廊", path="cloud://摄影画廊")
+                self._send_json(200, {"ok": True, "old_album": raw_old, "new_album": clean_new, "moved": moved})
+                return
+
             if path_only == "/api/gallery/meta":
                 data = self._read_json_body()
                 with _gallery_lock:
@@ -2759,7 +3421,7 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                             allowed = ("make", "model", "lens", "focal", "fnumber", "exposure", "iso", "taken_at", "taken_time")
                             cleaned = {}
                             for k in allowed:
-                                v = str(data["custom_exif"].get(k) or "").strip()[:80]
+                                v = _clean_exif_str(data["custom_exif"].get(k))[:80]
                                 if v:
                                     cleaned[k] = v
                             if cleaned:
@@ -2799,10 +3461,15 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                             if t_rel not in by_rel or not src_p:
                                 continue
                             src_ex = src_p.get("exif") or {}
-                            copied = {k: str(src_ex[k]).strip()[:80] for k in allowed if src_ex.get(k)}
+                            copied = {k: _clean_exif_str(src_ex[k])[:80] for k in allowed if src_ex.get(k)}
                             if not copied:
                                 continue
                             cur = dict(meta_items.get(t_rel) or {})
+                            prev_ce = cur.get("custom_exif") if isinstance(cur.get("custom_exif"), dict) else {}
+                            if not copied.get("taken_at") and prev_ce.get("taken_at"):
+                                copied["taken_at"] = prev_ce["taken_at"]
+                                if prev_ce.get("taken_time"):
+                                    copied["taken_time"] = prev_ce["taken_time"]
                             cur["custom_exif"] = copied
                             meta_items[t_rel] = cur
                             applied += 1
@@ -2812,7 +3479,7 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                     return
 
                 # Dry-run preview: find best EXIF source for every photo lacking EXIF
-                min_score = max(50, min(98, int(data.get("min_score") or 74)))
+                min_score = max(50, min(98, int(data.get("min_score") or 64)))
                 missing = [p for p in photos if not _has_real_exif(p.get("exif"))]
                 sources = [p for p in photos if _has_real_exif(p.get("exif"))]
                 if not missing or not sources:
@@ -2848,8 +3515,8 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "missing_count": len(missing), "candidates": candidates})
                 return
 
-            if path_only in ("/api/pc-gallery-sync/scan", "/api/pc-gallery-sync/run"):
-                self._send_json(503, {"detail": "电脑当前未开机，开机后即可一键增量同步电脑修图目录"})
+            if path_only in ("/api/pc-gallery-sync/scan", "/api/pc-gallery-sync/run", "/api/pc-gallery-sync/match-exif", "/api/pc-gallery-sync/sd-copy", "/api/pc-gallery-sync/sd-abort"):
+                self._send_json(503, {"detail": "电脑当前未开机，开机连网后即可使用电脑原片同步、归档与扫描功能"})
                 return
 
             if path_only in ("/api/upload-chunk/init", "/api/gallery/upload-chunk/init"):
@@ -3386,25 +4053,75 @@ class CloudFSHandler(BaseHTTPRequestHandler):
             if path_only == "/api/delete":
                 data = self._read_json_body()
                 paths = data.get("paths") or []
-                deleted, failed = [], []
+                permanent_req = bool(data.get("permanent"))
+                deleted, failed, trash_ids = [], [], []
+                gal_touched = False
                 for raw_p in paths[:50]:
                     try:
                         src, srel = resolve_path(raw_p)
                         if not srel or src.resolve() == ROOT:
                             failed.append("禁止删除云端根目录")
                             continue
+                        if srel == ".trash" or srel.startswith(".trash/"):
+                            failed.append("请在回收站内管理已删项目")
+                            continue
                         if not src.exists():
                             continue
-                        if src.is_dir():
-                            shutil.rmtree(src)
+                        # Internal staging dir bypasses trash so deployment staging never clutters trash
+                        bypass_trash = permanent_req or srel == "系统备份/standby_sync" or srel.startswith("系统备份/standby_sync/")
+                        if bypass_trash:
+                            if src.is_dir():
+                                shutil.rmtree(src)
+                            else:
+                                src.unlink()
+                            deleted.append(src.name)
                         else:
-                            src.unlink()
-                        deleted.append(src.name)
+                            g_rel = ""
+                            g_meta_item = None
+                            was_cov = False
+                            if srel.startswith("摄影画廊/"):
+                                gal_touched = True
+                                if src.is_file():
+                                    g_rel = srel[len("摄影画廊/"):]
+                                    with _gallery_lock:
+                                        meta = _load_gallery_meta()
+                                        mi = meta.setdefault("items", {})
+                                        if isinstance(mi.get(g_rel), dict):
+                                            g_meta_item = dict(mi.pop(g_rel))
+                                        if meta.get("cover_rel") == g_rel:
+                                            was_cov = True
+                                            meta["cover_rel"] = ""
+                                        _save_gallery_meta(meta)
+                            rec = _move_to_cloud_trash(src, srel, gallery_rel=g_rel, gallery_meta_item=g_meta_item, was_cover=was_cov)
+                            trash_ids.append(rec["id"])
+                            deleted.append(rec["name"])
                     except Exception as e:
                         failed.append(f"{raw_p}（{e}）")
+                if gal_touched:
+                    _invalidate_gallery_cache()
                 if deleted:
-                    _record_activity("manage", f"云端删除：{', '.join(deleted[:2])}{' 等' if len(deleted) > 2 else ''}", "cloud://", path="cloud://")
-                self._send_json(200, {"ok": True, "deleted": deleted, "failed": failed, "recycle_bin": False})
+                    act_lbl = "云端永久删除" if permanent_req else "移入云端回收站"
+                    _record_activity("manage", f"{act_lbl}：{', '.join(deleted[:2])}{' 等' if len(deleted) > 2 else ''}", "cloud://", path="cloud://")
+                self._send_json(200, {"ok": True, "deleted": deleted, "failed": failed, "recycle_bin": not permanent_req, "trash_ids": trash_ids})
+                return
+
+            if path_only == "/api/cloud/trash/restore":
+                data = self._read_json_body()
+                ids = data.get("ids") or []
+                if not isinstance(ids, list) or not ids:
+                    self._send_json(400, {"detail": "未选择要还原的项目"})
+                    return
+                self._send_json(200, _restore_cloud_trash(ids))
+                return
+
+            if path_only == "/api/cloud/trash/purge":
+                data = self._read_json_body()
+                empty_all = bool(data.get("all"))
+                ids = data.get("ids") or []
+                if not empty_all and (not isinstance(ids, list) or not ids):
+                    self._send_json(400, {"detail": "未选择要彻底清除的项目"})
+                    return
+                self._send_json(200, _purge_cloud_trash(ids if isinstance(ids, list) else [], empty_all=empty_all))
                 return
 
             if path_only == "/api/clipboard":
@@ -3414,8 +4131,26 @@ class CloudFSHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"detail": "内容超过 64KB 上限"})
                     return
                 CLIPBOARD_PATH.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    CLIPBOARD_IMG_PATH.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 CLIPBOARD_PATH.write_text(json.dumps({"text": txt, "ts": int(time.time())}, ensure_ascii=False), encoding="utf-8")
                 self._send_json(200, {"ok": True, "length": len(txt), "source": "cloud"})
+                return
+
+            if path_only == "/api/clipboard/image":
+                clen = int(self.headers.get("Content-Length") or "0")
+                if clen <= 0 or clen > MAX_CLIPBOARD_IMG_BYTES:
+                    self._send_json(400, {"detail": "图片为空或超过 20MB 限制"})
+                    return
+                raw_body = self.rfile.read(clen)
+                try:
+                    res = _save_cloud_clipboard_image(raw_body)
+                except Exception as e:
+                    self._send_json(400, {"detail": f"图片格式无效或处理失败：{e}"})
+                    return
+                self._send_json(200, res)
                 return
 
             if path_only == "/api/prepare-zip":
